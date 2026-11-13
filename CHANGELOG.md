@@ -4,6 +4,16 @@ Plain-language notes on what changed and why. Build ids refer to the
 `build` field in `shelfmark.koplugin/manifest.json`, which is what
 **Shelfmark → Check for updates** compares against.
 
+## 2026-11-12 — v0.9.9
+
+- **The Reading Ledger is no longer offered.** Bookbridge stops listing it
+  in Status & setup, offering to install it, and updating it, and *Set up
+  another device* no longer copies its choices (runner, rival, names). A
+  Ledger that's already installed keeps working, and its own **Check for
+  updates** still reaches it. Nothing else changes: Readest sync,
+  Hardcover, requests and every source work as before -- they never needed
+  the Ledger.
+
 ## 2026-10-08 — v0.9.8
 
 - **Smoother opening and closing of books**: the reader no longer listens

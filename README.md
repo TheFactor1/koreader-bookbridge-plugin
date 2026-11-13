@@ -25,9 +25,8 @@ connect-by-code. Runs on Kindle, Kobo, Android and desktop KOReader.
 Bookbridge finds and fetches books through the sources below. It doesn't host,
 store or hand out any books itself -- each source is someone else's service,
 reached with your own account, and what you download is up to you and the law
-where you live. Pick one or more under **Bookbridge > Settings > Sources**
-(with the Reading Ledger installed, Bookbridge's menu opens from the Ledger's
-**Settings > Books**), in the order you want them asked. The first source
+where you live. Pick one or more under **Bookbridge > Settings > Sources**,
+in the order you want them asked. The first source
 that has the exact book -- its title and author, in your language, as an
 EPUB -- ends the search, and the list offers the others a tap away
 (**Also ask ...**). When the first source doesn't have it, the rest are
@@ -51,9 +50,7 @@ holds your library and keeps your reading in step on every device -- your
 Kindle, your phone, your computer (Readest's own apps open the same library).
 
 1. Put Bookbridge on the reader: download `bookbridge.koplugin.zip` from the
-   latest release, copy the folder into KOReader's `plugins`, restart. (Or the
-   [Reading Ledger](https://github.com/TheFactor1/koreader-reading-ledger)
-   bundle, which has both and gives you the home screen.)
+   latest release, copy the folder into KOReader's `plugins`, restart.
 2. **Readest** -- the first line of *Start here*, or **Bookbridge > Readest
    sync**: Bookbridge installs the Readest plugin, asks to restart, then
    opens Readest's sign-in (type it on your phone if you like; make a free
@@ -68,8 +65,8 @@ Kindle, your phone, your computer (Readest's own apps open the same library).
    other devices.
 5. **Another device?** Install there too and sign in to Readest with the
    same account: the library and your reading arrive. *Settings > Set up
-   another device* copies your keys, sources and Reading Ledger choices
-   across in one go (same Wi-Fi, no server).
+   another device* copies your keys and sources across in one go (same
+   Wi-Fi, no server).
 
 ## Set it up with a server
 
@@ -337,12 +334,11 @@ choices** clears every match so books are decided again.
 
 With the Readest plugin signed in (auto sync on) on each device, Bookbridge
 keeps them in step through Readest's cloud -- on wake, when Wi-Fi comes
-back, when the Reading Ledger opens, and before sleep; **Readest sync >
+back, and before sleep; **Readest sync >
 Sync now** any time:
 
 - **Reading statistics**, both ways: every device's statistics hold the
-  page turns from all of them (the Reading Ledger's race is rebuilt from
-  them, so it's the same race everywhere).
+  page turns from all of them.
 - **The library**: every book in your library folder goes to the Readest
   cloud, a few per sync; a book you're partway through on another device
   comes down. Everything else is in **Cloud library**. Readest's free plan

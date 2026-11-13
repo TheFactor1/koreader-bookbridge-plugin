@@ -258,30 +258,29 @@ msgs = {}; CB = {}
 ck(PAIR.offerCompanions(B4, { "zlibrary", "readest" }) == false and #CB == 0, "B already has both companions: no offer")
 ck(PAIR.offerCompanions(B4, nil) == false, "no wants: no offer")
 
--- 10. the Reading Ledger's choices travel too, once
+-- 10. the Reading Ledger is no longer offered (v0.9.9): its choices don't
+-- travel, and an older reader that still sends them -- or lists the Ledger
+-- among its companions -- changes nothing here
 do
     local function mem() local t = { d = {}, flushed = 0 }
         function t:readSetting(k) return self.d[k] end
         function t:saveSetting(k, v) self.d[k] = v end
         function t:flush() self.flushed = self.flushed + 1 end
         return t end
-    lfs.attributes = function(p) if p:find("ledger.koplugin$") then return "directory" end end
-    local la = mem(); la.d = { runner = "rabbit", rival = "tortoise", rabbit_name = "Hops", race_style = "scoreboard", onboarded = true, animations = false, races = { x = 1 } }
+    lfs.attributes = function(p) if p:find("koplugin$") then return "directory" end end
+    local la = mem(); la.d = { runner = "rabbit", rival = "tortoise", rabbit_name = "Hops", onboarded = true }
     local A2 = reader({ ui = { ledger = { settings = la } } })
     local out = PAIR.collect(A2)
-    ck(out.ledger and out.ledger.runner == "rabbit" and out.ledger.rabbit_name == "Hops" and out.ledger.race_style == "scoreboard" and out.ledger.onboarded == true,
-        "Ledger choices go in the code: runner, rival, names, race look")
-    ck(out.ledger.animations == nil and out.ledger.races == nil, "...not per-device things (animations) or race data")
-    local lb = mem(); lb.d = { runner = "cat", animations = true }
+    local lists_ledger = false
+    for _unused, id in ipairs(out.wants) do if id == "ledger" then lists_ledger = true end end
+    ck(out.ledger == nil and not lists_ledger, "the Ledger installed here: neither its choices nor the Ledger itself go in the code")
+    local lb = mem(); lb.d = { runner = "cat" }
     local B2 = reader({ ui = { ledger = { settings = lb } } })
-    PAIR.apply(B2, out)
-    ck(lb.d.runner == "rabbit" and lb.d.rival == "tortoise" and lb.d.rabbit_name == "Hops" and lb.d.animations == true and lb.flushed == 1,
-        "...land in the other reader's running Ledger, keeping its own animations")
-    -- the other reader has the Ledger installed but not loaded: its file
-    local B3 = reader({ ui = {} })
-    PAIR.apply(B3, out)
-    local f = io.open(W .. "/ledger.lua"); local body = f and f:read("*a") or ""; if f then f:close() end
-    ck(body:find("rabbit", 1, true) and body:find("Hops", 1, true), "...or in its settings file when it isn't running")
+    PAIR.apply(B2, { v = PAIR.VERSION, wants = { "ledger" }, ledger = { runner = "rabbit" } })
+    ck(lb.d.runner == "cat" and lb.flushed == 0, "an older reader's Ledger choices: not applied")
+    lfs.attributes = function() return nil end
+    msgs = {}; CB = {}
+    ck(PAIR.offerCompanions(B2, { "ledger" }) == false and #CB == 0, "...nor is the Ledger offered for install")
 end
 
 print(string.format("%d passed, %d failed", pass, fail))

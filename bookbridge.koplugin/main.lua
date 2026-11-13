@@ -705,7 +705,7 @@ end
 -- step to derive this from git, so it has to be kept in sync manually
 -- (matches the tag pushed via `gh release create`, e.g. this is "0.3.0"
 -- for tag "v0.3.0").
-local PLUGIN_VERSION = "0.9.8"
+local PLUGIN_VERSION = "0.9.9"
 local UPDATE_REPO = "TheFactor1/koreader-bookbridge-plugin"
 
 -- This file's own directory on disk, derived from the currently-executing
@@ -1266,8 +1266,8 @@ local function doLogin(server_url, username, password, socks5_proxy)
     -- (not reached at all: say that, not "check your password")
     local err = resp and resp.error or raw_err or _("Login failed -- check your Shelfmark username and password (Bookbridge settings > Connections).")
     -- a refused username/password: Shelfmark's own words, plus where to fix
-    -- them. ("Bookbridge settings", not a menu path: with the Reading Ledger
-    -- installed Bookbridge's menu opens from Ledger > Settings > Books.)
+    -- them. ("Bookbridge settings", not a menu path: another plugin, such as
+    -- the Reading Ledger, can open Bookbridge's menu from its own.)
     if code == 401 and resp and resp.error then
         err = tostring(resp.error) .. " " .. _("(Bookbridge settings > Connections)")
     end
@@ -4538,7 +4538,10 @@ CO.DEF = {
         what = "your library and your reading in step on every device (a free Readest account)",
     },
     -- the Reading Ledger: a home screen that wraps Bookbridge (it keeps its
-    -- own KOReader menu entry, so it is never tucked)
+    -- own KOReader menu entry, so it is never tucked). No longer offered
+    -- (v0.9.9): not in CO.ORDER, so Bookbridge neither lists, installs nor
+    -- updates it; kept here only so a Ledger already installed can still
+    -- update itself from its own About screen.
     ledger = {
         label = "Reading Ledger", folder = "ledger.koplugin", menu_key = "reading_ledger", tuck = false,
         repo = "TheFactor1/koreader-reading-ledger", credit = "the Reading Ledger (AGPL-3.0; CC0 sprites, credited inside)",
@@ -4547,7 +4550,12 @@ CO.DEF = {
         what = "a home screen for KOReader: your books as a race against a pixel rival, with Bookbridge inside",
     },
 }
-CO.ORDER = { "zlibrary", "readest", "ledger" }
+CO.ORDER = { "zlibrary", "readest" }
+-- (the ones Bookbridge offers, installs and keeps up to date)
+function CO.offered(id)
+    for _unused, o in ipairs(CO.ORDER) do if o == id then return true end end
+    return false
+end
 
 -- The folder KOReader loads plugins from: Bookbridge's own parent, as an
 -- absolute path (a desktop KOReader reports its own plugins folder
@@ -5171,37 +5179,15 @@ function PAIR.parse(text)
     return nil
 end
 
--- The Reading Ledger's choices that travel too (copied once; after that
--- each reader can differ): your runner, your rival, their names, the look.
-PAIR.LEDGER_KEYS = { "runner", "rival", "cat_name", "dog_name", "rabbit_name", "tortoise_name", "race_style", "onboarded" }
-
--- The Ledger's settings: through the running Ledger when it's loaded (it
--- keeps them in memory and writes them back itself), else its file.
-function PAIR.ledgerSettings(bb)
-    local inst = bb.ui and bb.ui.ledger
-    if type(inst) == "table" and type(inst.settings) == "table" and inst.settings.readSetting then return inst.settings end
-    local path = DataStorage:getSettingsDir() .. "/ledger.lua"
-    if not bb:companionState("ledger").installed and lfs.attributes(path, "mode") ~= "file" then return nil end
-    local ok, LuaSettings = pcall(require, "luasettings")
-    if not ok then return nil end
-    local ok2, s = pcall(LuaSettings.open, LuaSettings, path)
-    return ok2 and s or nil
-end
-
--- What this reader sends: its settings (FIELDS), the Ledger's choices, and
--- which companions it has.
+-- What this reader sends: its settings (FIELDS) and which companions it
+-- has. (Before v0.9.9 the Reading Ledger's choices came too; a reader that
+-- still sends them is simply not listened to.)
 function PAIR.collect(bb)
     local out = { v = PAIR.VERSION, wants = {} }
     for _unused, k in ipairs(PAIR.FIELDS) do out[k] = bb[k] end
     for _unused, id in ipairs(CO.ORDER) do
         local st = bb:companionState(id)
         if st.installed then out.wants[#out.wants + 1] = id end
-    end
-    local ls = PAIR.ledgerSettings(bb)
-    if ls then
-        local led = {}
-        for _unused, k in ipairs(PAIR.LEDGER_KEYS) do led[k] = ls:readSetting(k) end
-        if next(led) then out.ledger = led end
     end
     return out
 end
@@ -5222,21 +5208,6 @@ function PAIR.apply(bb, tbl)
         bb.socks5_proxy = nil
     end
     bb.annas_session, bb.annas_mirrors, bb.session_cookie, bb._status_checks = nil, nil, nil, nil
-    -- the Ledger's choices, where the Ledger is (or will be, once installed)
-    if type(tbl.ledger) == "table" then
-        local ls = PAIR.ledgerSettings(bb)
-        if not ls then
-            local ok, LuaSettings = pcall(require, "luasettings")
-            if ok then ls = LuaSettings:open(DataStorage:getSettingsDir() .. "/ledger.lua") end
-        end
-        if ls then
-            for _unused, k in ipairs(PAIR.LEDGER_KEYS) do
-                if tbl.ledger[k] ~= nil then ls:saveSetting(k, tbl.ledger[k]) end
-            end
-            pcall(ls.flush, ls)
-            n = n + 1
-        end
-    end
     return n
 end
 
@@ -5245,7 +5216,7 @@ function PAIR.offerCompanions(bb, wants)
     local missing = {}
     for _unused, id in ipairs(type(wants) == "table" and wants or {}) do
         local def = CO.DEF[id]
-        if def then
+        if def and CO.offered(id) then
             local st = bb:companionState(id)
             if not st.installed and not st.linked then missing[#missing + 1] = id end
         end
@@ -9309,7 +9280,7 @@ end
 
 -- One line per companion for the status screen.
 function Bookbridge:companionStatusRows(add)
-    for _unused, id in ipairs({ "zlibrary", "ledger" }) do   -- (Readest's row is with the sync ones)
+    for _unused, id in ipairs({ "zlibrary" }) do   -- (Readest's row is with the sync ones)
         local def = CO.DEF[id]
         local state = self:companionState(id)
         local label, action
@@ -9327,7 +9298,7 @@ function Bookbridge:companionStatusRows(add)
                 Trapper:wrap(function() self:installCompanion(id) end)
             end
         end
-        add({ text = id == "ledger" and _("Reading Ledger -- home screen") or T(_("%1 -- book source"), def.label),
+        add({ text = T(_("%1 -- book source"), def.label),
               mandatory = label, action = action })
     end
 end
@@ -9707,9 +9678,6 @@ function Bookbridge:applyPairingText(pairing_text)
         text = T(_("Import these settings?\n\nShelfmark: %1\nCalibre-Web: %2\nAnna's Archive key: %3\nHardcover token: %4\nSources: %5"),
             settings_tbl.server_url and tostring(settings_tbl.server_url) or "--", settings_tbl.cwa_url and tostring(settings_tbl.cwa_url) or "--",
             has("annas_download_key"), has("hardcover_token"), srcs)
-        if type(settings_tbl.ledger) == "table" and next(settings_tbl.ledger) then
-            text = text .. "\n" .. _("Reading Ledger: your runner, rival and their names")
-        end
         text = text .. "\n\n" .. _("This replaces this reader's connection settings with the other reader's. Your download folder stays as it is; plugins the other reader has and this one lacks are offered next.")
     end
     UIManager:show(ConfirmBox:new{
@@ -14838,13 +14806,13 @@ end
 -- ===== SYNC begin =====
 -- Your devices in step, through the Readest cloud: reading statistics both
 -- ways (Readest's plugin merges other devices' page turns into this one's
--- statistics -- the Reading Ledger's race is rebuilt from those), the
+-- statistics), the
 -- library (books in the library folder go up; books being read on another
 -- device come down) and the cloud book list. Readest's plugin only does
 -- this around an open book (it pushes when a book closes, pulls when one
 -- opens), so a device that lives on the home screen, or sleeps with Wi-Fi
 -- off, never caught up; Bookbridge runs it on wake, on Wi-Fi coming back,
--- when the Ledger opens, and just before sleep (statistics only). It never
+-- and just before sleep (statistics only). It never
 -- turns Wi-Fi on.
 local SYNC = {
     MIN_GAP = 10 * 60,              -- between automatic runs
@@ -15042,14 +15010,14 @@ function Bookbridge:readestWelcome()
         self.readest_welcomed = true
         self:saveAllSettings()
         UIManager:show(InfoMessage:new{
-            text = _("You're in. Readest now keeps this device in step with your others:\n\n- your library: books you get go to Readest's cloud, and a book you're reading elsewhere comes here\n- your place in every book\n- your reading statistics (the Reading Ledger's race is the same on every device)\n\nReadest's free plan holds 500 MB of books (a few hundred). Readest sync has the choices, and Cloud library shows everything."),
+            text = _("You're in. Readest now keeps this device in step with your others:\n\n- your library: books you get go to Readest's cloud, and a book you're reading elsewhere comes here\n- your place in every book\n- your reading statistics\n\nReadest's free plan holds 500 MB of books (a few hundred). Readest sync has the choices, and Cloud library shows everything."),
         })
     end
     UIManager:scheduleIn(1, function() self:syncNow("manual", false) end)
 end
 
 -- After Bookbridge installed Readest and KOReader restarted: straight on
--- to signing in (once; Later leaves it to the status screen and the Ledger).
+-- to signing in (once; Later leaves it to the status screen).
 function Bookbridge:readestOnboard(tries)
     if not self.readest_welcome_pending then return end
     local st = self:readestState()
@@ -15823,8 +15791,9 @@ function Bookbridge:maybeShowFirstRunSetup()
     if G_reader_settings:isTrue("bookbridge_first_run_shown") then return end
     G_reader_settings:saveSetting("bookbridge_first_run_shown", true)
     UIManager:scheduleIn(1, function()
-        -- the Reading Ledger, when it's here and not set up yet, introduces
-        -- itself with a setup that covers ours (Readest, Z-Library, Anna's);
+        -- the Reading Ledger (no longer offered, but still installed on some
+        -- readers), when it's here and not set up yet, introduces itself
+        -- with a setup that covers ours (Readest, Z-Library, Anna's);
         -- one welcome, not two on top of each other. (Asked a second later:
         -- plugins start in folder order, Bookbridge before the Ledger.)
         local ledger = self.ui and self.ui.ledger
