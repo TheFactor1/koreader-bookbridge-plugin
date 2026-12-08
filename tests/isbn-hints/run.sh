@@ -22,7 +22,7 @@ http = { request = function(req) req.sink(ANNAS_BODY); return 1, 200 end }
 socket = { skip = function(n, ...) return select(n + 1, ...) end }
 debugLog = function() end
 STUBS
-  for f in loadDownloadIsbnHints saveDownloadIsbnHints addDownloadIsbnHint doAnnasFetchIsbn; do
+  for f in writeJsonAtomic loadDownloadIsbnHints saveDownloadIsbnHints addDownloadIsbnHint doAnnasFetchIsbn; do
     awk -v a="local function $f(" 'index($0, a) == 1 {f=1} f{print} f&&/^end$/{exit}' "$M"; done
   echo "HINT_ADD = addDownloadIsbnHint; HINT_LOAD = loadDownloadIsbnHints; FETCH_ISBN = doAnnasFetchIsbn"; } > "$W/fns.lua"
 mkdir -p "$W/books"; touch "$W/books/kept.epub" "$W/books/new.epub"

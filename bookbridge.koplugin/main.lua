@@ -898,12 +898,32 @@ local function loadSyncRegistry()
     return {}
 end
 
-local function saveSyncRegistry(registry)
-    local out = io.open(SYNC_REGISTRY_PATH, "w")
+-- A book file's whole-download limit. It was 60 s, counted from before the
+-- connect: a 50 MB PDF or comic on slow Wi-Fi could never finish, and a retry
+-- hit the same wall. A stalled connection is still cut by the 15 s
+-- no-data timeout that goes with it.
+local BOOK_DOWNLOAD_TOTAL = 900
+
+-- Every state file below is written through this: encoded first, written to
+-- a sibling .tmp, then renamed over the old file. Opened with "w" directly,
+-- the old contents were gone before the encode ran, so a full disk, a power
+-- cut or an encode error left an empty file -- which the loaders read as {}
+-- and the next save made permanent (the Hardcover choices, or the sync
+-- registry: every tracked book then re-uploads as a duplicate).
+local function writeJsonAtomic(path, t)
+    local ok, body = pcall(JSON.encode, t)
+    if not ok or type(body) ~= "string" then return false end
+    local tmp = path .. ".tmp"
+    local out = io.open(tmp, "w")
     if not out then return false end
-    out:write(JSON.encode(registry))
+    local wrote = out:write(body)
     out:close()
+    if not wrote or not os.rename(tmp, path) then os.remove(tmp); return false end
     return true
+end
+
+local function saveSyncRegistry(registry)
+    return writeJsonAtomic(SYNC_REGISTRY_PATH, registry)
 end
 
 -- Requests this device has submitted and is still waiting to hear back on,
@@ -933,10 +953,7 @@ local function loadPendingUploads()
 end
 
 local function savePendingUploads(t)
-    local out = io.open(PENDING_UPLOADS_PATH, "w")
-    if not out then return false end
-    out:write(JSON.encode(t)); out:close()
-    return true
+    return writeJsonAtomic(PENDING_UPLOADS_PATH, t)
 end
 
 local HARDCOVER_MAP_PATH = DataStorage:getSettingsDir() .. "/shelfmark_hardcover_map.json"
@@ -955,9 +972,7 @@ local function loadHardcoverMap()
     return {}
 end
 local function saveHardcoverMap(t)
-    local out = io.open(HARDCOVER_MAP_PATH, "w")
-    if not out then return false end
-    out:write(JSON.encode(t)); out:close(); return true
+    return writeJsonAtomic(HARDCOVER_MAP_PATH, t)
 end
 
 local HARDCOVER_PENDING_PATH = DataStorage:getSettingsDir() .. "/shelfmark_hardcover_pending.json"
@@ -974,9 +989,7 @@ local function loadHardcoverPending()
     return {}
 end
 local function saveHardcoverPending(t)
-    local out = io.open(HARDCOVER_PENDING_PATH, "w")
-    if not out then return false end
-    out:write(JSON.encode(t)); out:close(); return true
+    return writeJsonAtomic(HARDCOVER_PENDING_PATH, t)
 end
 
 local DOWNLOAD_ISBN_HINTS_PATH = DataStorage:getSettingsDir() .. "/shelfmark_download_isbn_hints.json"
@@ -1003,9 +1016,7 @@ local function loadDownloadIsbnHints()
     return hints
 end
 local function saveDownloadIsbnHints(t)
-    local out = io.open(DOWNLOAD_ISBN_HINTS_PATH, "w")
-    if not out then return false end
-    out:write(JSON.encode(t)); out:close(); return true
+    return writeJsonAtomic(DOWNLOAD_ISBN_HINTS_PATH, t)
 end
 -- Records one hint, and drops the hints of books that have since been
 -- deleted -- nothing else ever removed an entry, so the file only grew
@@ -1040,11 +1051,7 @@ local function loadPendingNotifyList()
 end
 
 local function savePendingNotifyList(list)
-    local out = io.open(PENDING_NOTIFY_PATH, "w")
-    if not out then return false end
-    out:write(JSON.encode(list))
-    out:close()
-    return true
+    return writeJsonAtomic(PENDING_NOTIFY_PATH, list)
 end
 
 local function registerSyncedBook(uuid, path, title)
@@ -1453,7 +1460,8 @@ local function doCwaFileDownload(cwa_url, username, password, path, socks5_proxy
     local url = cwa_url .. path
     debugLog("[cwa] -> GET " .. url .. " (downloading to " .. tostring(temp_path) .. ")")
 
-    socketutil:set_timeout(15, 60)
+    -- 15 s without a byte still ends it; the whole file gets BOOK_DOWNLOAD_TOTAL.
+    socketutil:set_timeout(15, BOOK_DOWNLOAD_TOTAL)
     local sink = socketutil.file_sink(file)
     local request = { method = "GET", url = url, headers = headers, sink = sink }
     if socks5_proxy and socks5_proxy ~= "" then
@@ -2250,7 +2258,7 @@ local function doHttpHeadContentLength(url)
 end
 
 local function doAnnasFileDownload(download_url, save_path)
-    local ok, code, err = doHttpDownloadToFile(download_url, save_path, "[annas]", 15, 60)
+    local ok, code, err = doHttpDownloadToFile(download_url, save_path, "[annas]", 15, BOOK_DOWNLOAD_TOTAL)
     if not ok and err then
         -- Keep the Anna's-Archive-specific wording this call already had
         -- rather than the generic fallback text.
@@ -2416,9 +2424,14 @@ local function downloadCoverToPath(server_url, session_cookie, cover_url)
         end
     end
 
-    local ok = doHttpDownloadToFile(full_url, path, "[cover]", 10, 30, headers)
-    if not ok then
-        os.remove(path)
+    -- To a .part beside it, renamed when whole: written straight to the cache
+    -- path, a fetch cancelled mid-file (this runs in a subprocess the user can
+    -- dismiss) left a truncated image that counted as a cache hit from then
+    -- on -- a broken cover for that book until the cache evicted it.
+    local part = path .. ".part"
+    local ok = doHttpDownloadToFile(full_url, part, "[cover]", 10, 30, headers)
+    if not ok or not os.rename(part, path) then
+        os.remove(part)
         return nil
     end
     return path
@@ -12572,9 +12585,12 @@ function Bookbridge:downloadReleaseFile(release, src, caller_menu)
         UIManager:show(InfoMessage:new{ text = msg or _("Download failed.") })
         return
     end
-    if lfs.attributes(save_path, "mode") ~= "file" then
-        -- (a source's own downloader renames for itself; ours does it here)
-        if not os.rename(temp_path, save_path) then
+    -- (a source's own downloader renames for itself; ours does it here. Over
+    -- an existing copy too: skipped when save_path was already a file, a
+    -- re-download left the new book behind as ".downloading" and "Open it
+    -- now?" opened the old one.)
+    if not src.download or lfs.attributes(save_path, "mode") ~= "file" then
+        if lfs.attributes(temp_path, "mode") ~= "file" or not os.rename(temp_path, save_path) then
             pcall(os.remove, temp_path)
             UIManager:show(InfoMessage:new{ text = _("Download succeeded but couldn't be saved.") })
             return
