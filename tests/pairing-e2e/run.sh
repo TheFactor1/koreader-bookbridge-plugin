@@ -11,7 +11,8 @@ KDIR=${KOREADER_DIR:-$(ls -d ~/.local/opt/koreader-*/lib/koreader 2>/dev/null | 
 [ -x "${KDIR:-/nonexistent}/luajit" ] || { echo "SKIP  no local KOReader (set KOREADER_DIR)"; exit 3; }
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || { echo "SKIP  no display for the desktop KOReader"; exit 3; }
 [ -e "$KDIR/plugins/bookbridge.koplugin/main.lua" ] || { echo "SKIP  the local KOReader has no bookbridge.koplugin"; exit 3; }
-CLIP_A=${PAIR_E2E_CLIP_A:-8120}; CLIP_B=${PAIR_E2E_CLIP_B:-8123}; INS_A=${PAIR_E2E_INS_A:-8193}; INS_B=${PAIR_E2E_INS_B:-8196}
+# (8126, not 8123: Home Assistant has listened on 8123 since 2026-12-07, and a busy port skips this suite)
+CLIP_A=${PAIR_E2E_CLIP_A:-8120}; CLIP_B=${PAIR_E2E_CLIP_B:-8126}; INS_A=${PAIR_E2E_INS_A:-8193}; INS_B=${PAIR_E2E_INS_B:-8196}
 for p in $CLIP_A $CLIP_B $INS_A $INS_B; do ss -ltn "( sport = :$p )" | tail -n +2 | grep -q . && { echo "SKIP  port $p is busy"; exit 3; }; done
 W=$(mktemp -d)
 A="$W/A"; B="$W/B"; IA="http://127.0.0.1:$INS_A/koreader"; IB="http://127.0.0.1:$INS_B/koreader"
