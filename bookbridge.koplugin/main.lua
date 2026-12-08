@@ -4755,7 +4755,13 @@ local function doApplyUpdate(target, socks5_proxy)
 
     for idx = 1, #UPDATE_FILES do
         local fname = UPDATE_FILES[idx]
-        os.rename(plugin_dir .. "/" .. fname .. ".update-tmp", plugin_dir .. "/" .. fname)
+        local moved, why = os.rename(plugin_dir .. "/" .. fname .. ".update-tmp", plugin_dir .. "/" .. fname)
+        if not moved then
+            -- (a full or read-only disk: said, not reported as installed)
+            debugLog("[update] <- couldn't put " .. fname .. " in place: " .. tostring(why))
+            cleanup()
+            return nil, T(_("The update was downloaded but %1 couldn't be replaced (%2) -- not installed."), fname, tostring(why))
+        end
     end
     -- Leave a marker saying what was just installed. manifest.json is not
     -- one of the updated files, so on an updated device it still describes
@@ -9213,7 +9219,11 @@ function Bookbridge:applyUpdate(target, opts)
         end
         return false
     end
-    local label = "v" .. tostring(target.version) .. (target.build and (" build " .. target.build) or "")
+    -- (a release tag from the no-manifest GitHub path is a plain string,
+    -- "v0.9.8": indexing it gave nil, and the restart offer said "vnil")
+    local label = type(target) == "table"
+        and ("v" .. tostring(target.version) .. (target.build and (" build " .. target.build) or ""))
+        or tostring(target)
     if opts.auto then debugLog("[update] auto: installed " .. label) end
     -- Offer the restart right here: UIManager:restartKOReader() exits with
     -- code 85, which koreader.sh treats as "start again" on every platform.
