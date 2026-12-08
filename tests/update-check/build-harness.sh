@@ -59,6 +59,12 @@ local function getPluginDir() return assert(os.getenv("PLUGIN_DIR"), "PLUGIN_DIR
 local UPDATE_REPO = "TheFactor1/koreader-shelfmark-plugin"
 LUA
   grep -E '^local UPDATE_FILES = ' "$M"
+  # the certificate check the fetch functions call (a block of functions on
+  # the plugin's own table; real code, like everything below)
+  echo 'local lfs = require("libs/libkoreader-lfs")'
+  echo 'local Bookbridge = {}'
+  awk '/^-- ===== GitHub.s certificate is checked =====/{f=1} /^local function doHttpDownloadToFile/{exit} f{print}' "$M" \
+    | awk '/^function Bookbridge\./{f=1} f{print}'
   for f in stripJsonNull makeSocks5Socket doHttpDownloadToFile isNewerVersion \
            sha256OfFile proxyForUrl doHttpGetString doCheckManifest doApplyUpdate; do
     fn "$f"

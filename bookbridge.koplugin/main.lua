@@ -1578,7 +1578,8 @@ function AA.request(method, url, o)
     socketutil:set_timeout(o.block or 15, o.total or 40)
     local sink, chunks = socketutil.table_sink()
     local request = { method = method, url = url, headers = headers, sink = sink, source = source, redirect = false }
-    local ok, code, rheaders = pcall(function() return socket.skip(1, https.request(request)) end)
+    local requester = Bookbridge.verifiedTls(request) or https
+    local ok, code, rheaders = pcall(function() return socket.skip(1, requester.request(request)) end)
     socketutil:reset_timeout()
     if not ok then
         debugLog("[annas] connection error: " .. tostring(code))
@@ -2168,6 +2169,126 @@ local function doAnnasFetchIsbn(annas_url, download_key, tld, md5, socks5_proxy,
     return decoded.isbn13
 end
 
+-- ===== GitHub's certificate is checked =====
+-- KOReader's HTTPS doesn't check certificates at all (ssl/https.lua:
+-- verify = "none"), and LuaSec never compares a certificate's names with
+-- the host even when told to verify (confirmed with a local server: a
+-- certificate for another name, signed by a trusted CA, was accepted). The
+-- updater and the companion installer run what they download, so for
+-- GitHub's hosts -- the only ones those two talk to unless an update
+-- address of your own is set -- the chain is checked against KOReader's own
+-- CA bundle and the name against the host, on every hop of a redirect.
+-- Everything else (your own servers, often plain http or self-signed;
+-- Anna's mirrors; covers) connects exactly as before.
+-- A KOReader without the bundle file can't check anything: said in the log,
+-- and the download goes ahead unchecked as it always did -- an attacker
+-- can't make that file go missing, and refusing would leave such a device
+-- unable to update at all. A failed check refuses the download.
+-- (BOOKBRIDGE_TLS_TEST_HOST / BOOKBRIDGE_TLS_TEST_CA: the tests' own host
+-- and CA, so the refusal can be tried against a local server.)
+function Bookbridge.certNamesHost(cert, host)
+    if not cert then return nil, "certificate missing" end
+    host = tostring(host):lower()
+    local function fits(name)
+        name = tostring(name):lower()
+        if name == host then return true end
+        -- "*.example.com": one label, never the bare domain
+        local rest = name:match("^%*(%..+)$")
+        if rest then
+            local first, tail_ = host:match("^([^.]+)(%..+)$")
+            return first ~= nil and tail_ == rest
+        end
+        return false
+    end
+    local seen_alt = false
+    local ok, ext = pcall(function() return cert:extensions() end)
+    if ok and type(ext) == "table" then
+        for _oid, e in pairs(ext) do
+            if type(e) == "table" and type(e.dNSName) == "table" then
+                seen_alt = true
+                for _i, name in ipairs(e.dNSName) do if fits(name) then return true end end
+            end
+        end
+    end
+    if not seen_alt then
+        local sok, subject = pcall(function() return cert:subject() end)
+        if sok and type(subject) == "table" then
+            for _i, part in ipairs(subject) do
+                if type(part) == "table" and part.name == "commonName" and fits(part.value) then return true end
+            end
+        end
+    end
+    return nil, "certificate is for another site"
+end
+
+-- Call with the request table just before sending it. Returns the module to
+-- send it with: socket.http with a checking connection for GitHub's hosts,
+-- nil (use what you had) for everything else.
+function Bookbridge.verifiedTls(request)
+    if type(request) ~= "table" or request.create then return nil end
+    local host = tostring(request.url):match("^https://([^/:?#]+)")
+    if not host then return nil end
+    host = host:lower()
+    local test_host = os.getenv("BOOKBRIDGE_TLS_TEST_HOST")
+    if not (host == "github.com" or host:match("%.github%.com$") or host:match("%.githubusercontent%.com$")
+            or (test_host and test_host ~= "" and host == test_host)) then
+        return nil
+    end
+    local bundle = os.getenv("BOOKBRIDGE_TLS_TEST_CA")
+    if not bundle or bundle == "" then bundle = "data/ca-bundle.crt" end
+    if lfs.attributes(bundle, "mode") ~= "file" then
+        debugLog("[tls] no CA bundle at " .. bundle .. ": " .. host .. " is not being checked")
+        return nil
+    end
+    local ok_ssl, ssl = pcall(require, "ssl")
+    if not ok_ssl or type(ssl) ~= "table" or type(ssl.wrap) ~= "function" then
+        debugLog("[tls] no ssl library: " .. host .. " is not being checked")
+        return nil
+    end
+    request.create = function()
+        local conn = {}
+        conn.sock = socket.try(socket.tcp())
+        local settimeout = getmetatable(conn.sock).__index.settimeout
+        function conn:settimeout()
+            return settimeout(self.sock, https.TIMEOUT)
+        end
+        function conn:connect(to_host, port)
+            socket.try(self.sock:connect(to_host, port))
+            self.sock = socket.try(ssl.wrap(self.sock, {
+                mode = "client", protocol = "any",
+                options = { "all", "no_sslv2", "no_sslv3", "no_tlsv1" },
+                verify = "peer", cafile = bundle,
+            }))
+            self.sock:sni(to_host)
+            self.sock:settimeout(https.TIMEOUT)
+            local shook, why = self.sock:dohandshake()
+            if not shook then
+                debugLog("[tls] " .. tostring(to_host) .. " refused: " .. tostring(why))
+                socket.try(nil, why)
+            end
+            local named, why_not = Bookbridge.certNamesHost(self.sock:getpeercertificate(), to_host)
+            if not named then
+                debugLog("[tls] " .. tostring(to_host) .. " refused: " .. tostring(why_not))
+                self.sock:close()
+                socket.try(nil, why_not)
+            end
+            for name, method in pairs(getmetatable(self.sock).__index) do
+                if type(method) == "function" then
+                    conn[name] = function(me, ...) return method(me.sock, ...) end
+                end
+            end
+            return 1
+        end
+        return conn
+    end
+    return http
+end
+
+-- True for what a refused certificate leaves where the status would be.
+function Bookbridge.tlsRefused(code)
+    return type(code) == "string" and (code:find("certificate", 1, true) ~= nil)
+end
+
 -- No socks5_proxy param -- this is a direct request to a public-internet
 -- destination (Anna's Archive's own file mirror), not the Tailscale-only
 -- annas-archive-api service the two functions above talk to. https.request
@@ -2202,6 +2323,7 @@ local function doHttpDownloadToFile(url, save_path, log_prefix, block_timeout, t
             debugLog(log_prefix .. " invalid socks5_proxy setting, ignoring: " .. socks5_proxy)
         end
     end
+    requester = Bookbridge.verifiedTls(request) or requester
     local ok, code = pcall(function()
         return socket.skip(1, requester.request(request))
     end)
@@ -2211,6 +2333,11 @@ local function doHttpDownloadToFile(url, save_path, log_prefix, block_timeout, t
         os.remove(save_path)
         debugLog(log_prefix .. " <- connection error: " .. tostring(code))
         return nil, nil, _("Couldn't reach the file server.")
+    end
+    if Bookbridge.tlsRefused(code) then
+        os.remove(save_path)
+        debugLog(log_prefix .. " <- certificate refused: " .. tostring(code))
+        return nil, nil, _("The download site's security certificate couldn't be checked, so nothing was downloaded. Check this reader's date and time, then try again.")
     end
     -- SSL_HANDSHAKE_CODE ("wantread", confirmed as a real, named LuaSec
     -- return value in socketutil.lua itself -- "from LuaSec's ssl.c") was
@@ -4206,11 +4333,16 @@ local function doHttpGetString(url, socks5_proxy, log_prefix, block_timeout, tot
             request.create = function() return makeSocks5Socket(proxy_host, tonumber(proxy_port)) end
         end
     end
+    requester = Bookbridge.verifiedTls(request) or requester
     local ok, code = pcall(function() return socket.skip(1, requester.request(request)) end)
     socketutil:reset_timeout()
     if not ok then
         debugLog(log_prefix .. " <- connection error: " .. tostring(code))
         return nil, nil, tostring(code)
+    end
+    if Bookbridge.tlsRefused(code) then
+        debugLog(log_prefix .. " <- certificate refused: " .. tostring(code))
+        return nil, nil, _("The site's security certificate couldn't be checked. Check this reader's date and time, then try again.")
     end
     -- luasocket reports a connection-level failure as a non-numeric second
     -- return ("connection refused", "host unreachable"), not as a status.
@@ -4297,22 +4429,28 @@ local function doCheckForUpdate(update_url, socks5_proxy)
 
     socketutil:set_timeout(15, 30)
     local sink, sink_table = socketutil.table_sink()
+    local request = {
+        method = "GET",
+        url = url,
+        headers = {
+            ["User-Agent"] = "bookbridge.koplugin",
+            ["Accept"] = "application/vnd.github+json",
+        },
+        sink = sink,
+    }
+    local requester = Bookbridge.verifiedTls(request) or https
     local ok, code = pcall(function()
-        return socket.skip(1, https.request{
-            method = "GET",
-            url = url,
-            headers = {
-                ["User-Agent"] = "bookbridge.koplugin",
-                ["Accept"] = "application/vnd.github+json",
-            },
-            sink = sink,
-        })
+        return socket.skip(1, requester.request(request))
     end)
     socketutil:reset_timeout()
 
     if not ok then
         debugLog("[update] <- connection error: " .. tostring(code))
         return nil, nil, _("Couldn't reach GitHub to check for updates.")
+    end
+    if Bookbridge.tlsRefused(code) then
+        debugLog("[update] <- certificate refused: " .. tostring(code))
+        return nil, nil, _("GitHub's security certificate couldn't be checked, so no update was looked for. Check this reader's date and time, then try again.")
     end
     local content = table.concat(sink_table)
     -- (LuaSocket says "no answer" -- DNS, refused, no route -- as a string
