@@ -36,6 +36,8 @@ for _ in $(seq 20); do
     sleep 0.2
 done
 
+# (an install folder of the test's own, for "KOReader started from another folder")
+mkdir -p "$W/app/plugins/bookbridge.koplugin" "$W/app/data" && cp "$KDIR/data/ca-bundle.crt" "$W/app/data/"
 cd "$KDIR" || exit 1
 KDIR="$KDIR" W="$W" P_OK="$P_OK" P_BAD="$P_BAD" BOOKBRIDGE_TLS_TEST_HOST=localhost ./luajit - <<'LUA'
 local KDIR, W = os.getenv("KDIR"), os.getenv("W")
@@ -48,8 +50,8 @@ local lfs = require("libs/libkoreader-lfs")
 local LOG = {}
 local src = io.open(W.."/fn.lua"):read("*a")
 local Bookbridge = {}
-assert(load("local Bookbridge, socket, http, https, lfs, debugLog = ...\n"..src))(
-    Bookbridge, socket, http, https, lfs, function(m) LOG[#LOG + 1] = m end)
+assert(load("local Bookbridge, socket, http, https, lfs, debugLog, getPluginDir = ...\n"..src))(
+    Bookbridge, socket, http, https, lfs, function(m) LOG[#LOG + 1] = m end, function() return W.."/app/plugins/bookbridge.koplugin" end)
 
 local pass, fail = 0, 0
 local function ck(c, m) if c then pass = pass + 1; print("PASS  "..m) else fail = fail + 1; print("FAIL  "..m) end end
@@ -106,6 +108,16 @@ ck(plain == 200, "(KOReader's plain https accepts that wrong-name server: HTTP "
 LOG = {}
 checked, code = get("https://localhost:"..P_OK.."/", W.."/no-such-bundle.crt")
 ck(not checked and code == 200 and (LOG[1] or ""):find("not being checked", 1, true), "no CA bundle -> logged, and the download goes ahead unchecked")
+
+ck(not Bookbridge.tlsRefused("tlsv13 alert certificate required") and not Bookbridge.tlsRefused("connection refused") and not Bookbridge.tlsRefused(200),
+    "another server's own certificate demand, or a plain failure, isn't reported as a failed check")
+-- KOReader started from another folder: the bundle is still found, beside the plugin
+do
+    local here = lfs.currentdir(); lfs.chdir("/")
+    ffi.C.unsetenv("BOOKBRIDGE_TLS_TEST_CA"); LOG = {}
+    ck(Bookbridge.verifiedTls({ url = "https://api.github.com/x" }) ~= nil and #LOG == 0, "started from another folder: the CA bundle is found all the same")
+    lfs.chdir(here)
+end
 
 -- GitHub itself, with the bundle KOReader ships
 ck(lfs.attributes("data/ca-bundle.crt", "mode") == "file", "this KOReader ships data/ca-bundle.crt")

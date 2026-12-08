@@ -925,7 +925,10 @@ local BOOK_DOWNLOAD_TOTAL = 900
 local function writeJsonAtomic(path, t)
     local ok, body = pcall(JSON.encode, t)
     if not ok or type(body) ~= "string" then return false end
-    local tmp = path .. ".tmp"
+    -- (a name of this process's own: a forked sync writes these files too,
+    -- and two writers sharing one ".tmp" could mix their bytes)
+    local pid_ok, pid = pcall(function() return tonumber(require("ffi").C.getpid()) end)
+    local tmp = path .. "." .. (pid_ok and pid or 0) .. ".tmp"
     local out = io.open(tmp, "w")
     if not out then return false end
     local wrote = out:write(body)
@@ -2247,7 +2250,15 @@ function Bookbridge.verifiedTls(request)
         return nil
     end
     local bundle = os.getenv("BOOKBRIDGE_TLS_TEST_CA")
-    if not bundle or bundle == "" then bundle = "data/ca-bundle.crt" end
+    if not bundle or bundle == "" then
+        bundle = "data/ca-bundle.crt"
+        -- (KOReader runs from its own folder; if it ever doesn't, the same
+        -- file two folders up from this plugin)
+        if lfs.attributes(bundle, "mode") ~= "file" then
+            local beside = getPluginDir():gsub("/+$", "") .. "/../../data/ca-bundle.crt"
+            if lfs.attributes(beside, "mode") == "file" then bundle = beside end
+        end
+    end
     if lfs.attributes(bundle, "mode") ~= "file" then
         debugLog("[tls] no CA bundle at " .. bundle .. ": " .. host .. " is not being checked")
         return nil
@@ -2298,7 +2309,11 @@ end
 
 -- True for what a refused certificate leaves where the status would be.
 function Bookbridge.tlsRefused(code)
-    return type(code) == "string" and (code:find("certificate", 1, true) ~= nil)
+    -- (only the two refusals verifiedTls produces: a server of your own that
+    -- wants a client certificate fails for another reason, with another text)
+    return type(code) == "string" and (code:find("certificate verify failed", 1, true) ~= nil
+        or code:find("certificate is for another site", 1, true) ~= nil
+        or code == "certificate missing")
 end
 
 -- No socks5_proxy param -- this is a direct request to a public-internet
@@ -2673,12 +2688,15 @@ function Bookbridge.fetchCoversBehind(menu, items, server_url, session_cookie)
             if orig_close then return orig_close(m, ...) end
         end
     end
-    local started = os.time()
+    local polls = 0
     local poll
     poll = function()
         if not ffiutil.isSubProcessDone(pid) then
-            -- five covers at 30 s each is the most it should ever take
-            if os.time() - started > 180 then ffiutil.terminateSubProcess(pid) end
+            -- Five covers at 30 s each is the most it should ever take.
+            -- Counted in polls, not by the clock: a reader asleep for an
+            -- hour mid-fetch hasn't given the downloads an hour.
+            polls = polls + 1
+            if polls > 600 then ffiutil.terminateSubProcess(pid) end
             UIManager:scheduleIn(0.3, poll)
             return
         end
@@ -14864,7 +14882,8 @@ function Bookbridge:_onClipboardRequest(data, client)
     -- after each send, so the next box doesn't need a second scan.
     local again = session.several and session.token or nil
     if again then
-        session.expires = math.min(session.expires, os.time() + 120)
+        session.until_at = session.until_at or session.expires   -- (the ten minutes it was given)
+        session.expires = math.min(session.until_at, os.time() + 120)
     else
         CLIP.session = nil
     end

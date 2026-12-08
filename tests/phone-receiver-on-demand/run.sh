@@ -164,6 +164,14 @@ do
     html = post("tok2", "password")
     run()
     ck(typed[#typed] == "password" and CLIP.session ~= nil, "...the second box is filled from the same page")
+    -- each send gives the next box its own two minutes (three boxes, slowly)
+    CLIP.session.expires = os.time() + 20
+    html = post("tok2", "third"); run()
+    ck(CLIP.session and CLIP.session.expires > os.time() + 100 and typed[#typed] == "third", "...a third box gets two minutes of its own")
+    CLIP.session.until_at = os.time() + 30
+    post("tok2", "fourth"); run()
+    ck(CLIP.session.expires <= os.time() + 30, "...but never past the ten minutes the code was good for")
+    typed[#typed + 1] = "password"
     CLIP.session.expires = os.time() - 1
     html = post("tok2", "late")
     ck(html:find("scan its code again", 1, true) and typed[#typed] == "password", "...and after the two minutes it is refused")
