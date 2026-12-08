@@ -284,6 +284,25 @@ ck(SHOWN[#SHOWN].kind == "viewer" and SHOWN[#SHOWN].buttons[1].text == "Download
 b:confirmReleaseRequest({ title = "P" }, { source = "prowlarr", title = "x" }, nil)
 ck(SHOWN[#SHOWN].buttons[1].text == "Request", "server release: Request button")
 
+-- "Also ask <the rest>": only the sources not yet asked are searched; the
+-- first answer is kept (it used to start over and ask everyone again)
+do
+    local b8 = bb({ annas_download_key = "k", _shelf = {}, sources_stop_first = true })
+    local annas_calls = 0
+    b8.annasSearch = function() annas_calls = annas_calls + 1; return { { md5 = "a1", title = "Persuasion", format = "epub" } }, 200 end
+    local old_search = package.loaded["zlibrary.api"].search   -- (an earlier case left a failing one)
+    package.loaded["zlibrary.api"].search = function() ZL.search_calls = ZL.search_calls + 1
+        return { results = { { id = 1, hash = "h1", title = "Persuasion", author = "Jane Austen", format = "epub" }, { id = 2, hash = "h2", title = "Persuasion", author = "Jane Austen", format = "pdf" } } } end
+    ZL.search_calls = 0; CONT = {}
+    b8:browseReleases({ title = "Persuasion", authors = { "Jane Austen" } })
+    ck(ZL.search_calls == 1 and annas_calls == 0 and #CONT.releases == 2 and b8._releases_carry ~= nil, "stop at the first source with files: Anna's not asked yet")
+    b8:browseReleases({ title = "Persuasion", authors = { "Jane Austen" } }, nil, nil, { all = true, carry = b8._releases_carry })
+    ck(ZL.search_calls == 1 and annas_calls == 1, "Also ask: Z-Library is not searched a second time (searched " .. ZL.search_calls .. "), Anna's once")
+    ck(#CONT.releases == 3 and #CONT.tried == 2, "...and both sources' files are in the list (" .. #CONT.releases .. " files, " .. #CONT.tried .. " sources named)")
+    ck(b8._releases_carry == nil, "...with nothing left to ask")
+    package.loaded["zlibrary.api"].search = old_search
+end
+
 -- a source switched on but not ready is named, never skipped in silence
 do
     local api_mod, cfg_mod = package.loaded["zlibrary.api"], package.loaded["zlibrary.config"]

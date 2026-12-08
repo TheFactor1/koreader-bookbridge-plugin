@@ -972,7 +972,19 @@ local function loadHardcoverMap()
     return {}
 end
 local function saveHardcoverMap(t)
+    Bookbridge._hc_menu_map = nil   -- (hardcoverMapForMenu's copy is now old)
     return writeJsonAtomic(HARDCOVER_MAP_PATH, t)
+end
+-- For the menu's labels only (read-only): each paint of the Hardcover submenu
+-- asked for the map three times, a full read and JSON decode of a file that
+-- grows with every book opened. One read serves a paint; a save drops it, and
+-- so does the next second (a forked sync writes from another process).
+function Bookbridge:hardcoverMapForMenu()
+    local now = os.time()
+    if not Bookbridge._hc_menu_map or now ~= Bookbridge._hc_menu_map_at then
+        Bookbridge._hc_menu_map, Bookbridge._hc_menu_map_at = loadHardcoverMap(), now
+    end
+    return Bookbridge._hc_menu_map
 end
 
 local HARDCOVER_PENDING_PATH = DataStorage:getSettingsDir() .. "/shelfmark_hardcover_pending.json"
@@ -2302,6 +2314,13 @@ local COVER_CACHE_MAX_BYTES = 75 * 1024 * 1024
 local COVER_ITEMS_PER_PAGE = 5
 
 local function evictOldCovers()
+    -- Stats every file in the cache (a few thousand at the 75 MB cap), and
+    -- ran after every results page that fetched a cover. The cap is a
+    -- housekeeping limit, not an exact one: once every ten minutes is plenty.
+    local now = os.time()
+    if Bookbridge._covers_evicted_at and now >= Bookbridge._covers_evicted_at
+            and now - Bookbridge._covers_evicted_at < 600 then return end
+    Bookbridge._covers_evicted_at = now
     local files = {}
     local total = 0
     for name in lfs.dir(COVER_CACHE_DIR) do
@@ -10098,7 +10117,7 @@ function Bookbridge:addToMainMenu(menu_items)
                     {
                         text_func = function()
                             local n = 0
-                            for _unused, e in pairs(loadHardcoverMap()) do if e.decision == "review" then n = n + 1 end end
+                            for _unused, e in pairs(self:hardcoverMapForMenu()) do if e.decision == "review" then n = n + 1 end end
                             return n > 0 and T(_("Review Hardcover matches (%1)"), n) or _("Review Hardcover matches")
                         end,
                         keep_menu_open = true,
@@ -10115,12 +10134,12 @@ function Bookbridge:addToMainMenu(menu_items)
                         -- the map file by hand over USB.
                         text_func = function()
                             local n = 0
-                            for _unused in pairs(loadHardcoverMap()) do n = n + 1 end
+                            for _unused in pairs(self:hardcoverMapForMenu()) do n = n + 1 end
                             return n > 0 and T(_("Forget Hardcover book choices (%1)"), n)
                                 or _("Forget Hardcover book choices")
                         end,
                         keep_menu_open = true,
-                        enabled_func = function() return next(loadHardcoverMap()) ~= nil end,
+                        enabled_func = function() return next(self:hardcoverMapForMenu()) ~= nil end,
                         callback = function()
                             local ConfirmBox = require("ui/widget/confirmbox")
                             local skipped, synced = 0, 0
@@ -11596,8 +11615,23 @@ function Bookbridge:browseReleases(book, manual_query, caller_menu, opts)
             if src.pending and src.pending(self) then errors[#errors + 1] = line else notes[#notes + 1] = line end
         end
     end
+    -- "Also ask <the rest>": the sources already asked keep their answers and
+    -- are not asked again (it used to start over -- the first source's search
+    -- repeated, and Shelfmark's can take minutes).
+    local asked = {}
+    local carry = opts.carry
+    if carry and carry.query == query then
+        for _u5, r in ipairs(carry.releases) do releases[#releases + 1] = r end
+        for _u5, label in ipairs(carry.tried) do tried[#tried + 1] = label end
+        local left = {}
+        for _u5, id in ipairs(ready) do
+            if carry.asked[id] then asked[id] = true else left[#left + 1] = id end
+        end
+        ready = left
+    end
     local function take(id, got, err, skipped)
         local src = SRC.DEF[id]
+        asked[id] = true
         if skipped then
             -- (Shelfmark, given words only: not asked, so not named as searched)
             shelfmark_sat_out = shelfmark_sat_out or id == "shelfmark"
@@ -11639,6 +11673,7 @@ function Bookbridge:browseReleases(book, manual_query, caller_menu, opts)
         end
     end
     for j = i, #ready do rest[#rest + 1] = SRC.DEF[ready[j]].label end
+    self._releases_carry = #rest > 0 and { query = query, releases = releases, tried = tried, asked = asked } or nil
     if #releases == 0 then
         for _u3, n in ipairs(notes) do errors[#errors + 1] = n end
     end
@@ -11840,7 +11875,7 @@ function Bookbridge:browseReleasesContinue(book, manual_query, releases, errors,
                     self:promptCustomReleaseQuery(book, manual_query, releases_menu)
                 elseif item.is_ask_rest then
                     local Trapper = require("ui/trapper")
-                    Trapper:wrap(function() self:browseReleases(book, manual_query, releases_menu, { all = true }) end)
+                    Trapper:wrap(function() self:browseReleases(book, manual_query, releases_menu, { all = true, carry = self._releases_carry }) end)
                 else
                     self:confirmReleaseRequest(book, item.release_data, releases_menu)
                 end
