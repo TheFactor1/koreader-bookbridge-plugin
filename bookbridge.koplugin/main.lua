@@ -13771,6 +13771,36 @@ local HC_TOKEN_REJECTED = "rejected the API token"
 -- open/close builds a new plugin instance, so a per-instance flag was forgotten
 -- on the next close and each one retried the dead token. Cleared by a new token.
 local hc_rejected_token = nil
+-- The match file and the queue are files, and a push or a lookup yields
+-- for seconds while it is on the wire: a book closed meanwhile is captured
+-- into the queue, a match picked under Review matches is saved into the
+-- match file. Writing a copy loaded BEFORE the wait back over them dropped
+-- that capture or that pick. So every write after a wait goes into the
+-- file as it is at that moment, one book at a time.
+-- This book's entry, unless the book was re-decided meanwhile (another
+-- pick, "don't sync"): then that newer choice stands. Returns the file's
+-- current contents either way.
+function Bookbridge.hcMapPut(md5, entry)
+    local m = loadHardcoverMap()
+    local cur = m[md5]
+    if cur and cur ~= entry and (cur.decision ~= entry.decision or cur.book_id ~= entry.book_id) then
+        return m
+    end
+    m[md5] = entry
+    saveHardcoverMap(m)
+    return m
+end
+-- This record out of the queue, unless the book was captured again
+-- meanwhile (read further, or finished): the newer record stays queued.
+function Bookbridge.hcPendingDrop(md5, rec)
+    local p = loadHardcoverPending()
+    local cur = p[md5]
+    if cur and cur.at == rec.at and cur.percent == rec.percent and (cur.finished or false) == (rec.finished or false) then
+        p[md5] = nil
+        saveHardcoverPending(p)
+    end
+end
+
 function Bookbridge:drainHardcoverPending()
     if not self.hardcover_progress_sync or not self.hardcover_token or self.hardcover_token == "" then return end
     -- A token Hardcover has refused would fail for every book, so after the
@@ -13840,7 +13870,7 @@ function Bookbridge:drainHardcoverPending()
             debugLog(string.format(
                 "[hc] skip: %s is marked never-sync; dropping. Undo with Bookbridge > Hardcover > Forget Hardcover book choices.",
                 tostring(entry.title or rec.title)))
-            pending[md5] = nil
+            Bookbridge.hcPendingDrop(md5, rec)
         elseif entry and entry.decision == "review" then
             -- Waiting in Hardcover > Review matches: never pushed, never
             -- prompted, and the record keeps its progress for later.
@@ -13849,7 +13879,7 @@ function Bookbridge:drainHardcoverPending()
             -- Same position as the last successful push: a suspend/resume or
             -- a second close re-captured it. Nothing to tell Hardcover; the
             -- phone log showed every book pushed twice at the same page.
-            pending[md5] = nil
+            Bookbridge.hcPendingDrop(md5, rec)
         elseif entry and entry.decision == "sync" and entry.book_id
                 and entry.push_failed_at and os.time() >= entry.push_failed_at
                 and os.time() - entry.push_failed_at < (entry.push_failed_wait or HC_PERMANENT_RETRY) then
@@ -13872,11 +13902,11 @@ function Bookbridge:drainHardcoverPending()
                 return doHardcoverPushProgress(token, entry.book_id, rec.percent, entry.edition_id)
             end, {})
             if completed and ok then
-                pending[md5] = nil
+                Bookbridge.hcPendingDrop(md5, rec)
                 entry.last_percent = rec.percent
                 entry.push_notified_error = nil; entry.no_pages_noticed = nil  -- re-arm the failure notice
                 entry.push_failed_at = nil; entry.push_failed_wait = nil
-                map[md5] = entry; saveHardcoverMap(map)
+                map = Bookbridge.hcMapPut(md5, entry)
                 debugLog(string.format("[hc] pushed %s: page %s of %s", tostring(entry.title), tostring(a), tostring(b)))
                 -- No toast here any more (2026-09-18): this fires on every
                 -- ordinary close, right as the reader tears down into
@@ -13926,11 +13956,11 @@ function Bookbridge:drainHardcoverPending()
                     end, {})
                     if slug_completed and fetched_slug then
                         entry.slug = fetched_slug; entry.slug_backfill_tries = nil
-                        map[md5] = entry; saveHardcoverMap(map)
+                        map = Bookbridge.hcMapPut(md5, entry)
                         debugLog("[hc] backfilled slug for " .. tostring(entry.title) .. ": " .. fetched_slug)
                     else
                         entry.slug_backfill_tries = (entry.slug_backfill_tries or 0) + 1
-                        map[md5] = entry; saveHardcoverMap(map)
+                        map = Bookbridge.hcMapPut(md5, entry)
                     end
                 end
             else
@@ -13954,11 +13984,11 @@ function Bookbridge:drainHardcoverPending()
                     -- hotel login page, a throttling message, a deleted book)
                     -- might clear sooner: half an hour.
                     entry.push_failed_wait = b ~= "no_pages" and 1800 or nil
-                    map[md5] = entry; saveHardcoverMap(map)
+                    map = Bookbridge.hcMapPut(md5, entry)
                 end
                 if completed and not hardcoverErrorIsTransient(a) and not already_said then
                     entry.push_notified_error = a; entry.no_pages_noticed = nil
-                    map[md5] = entry; saveHardcoverMap(map)
+                    map = Bookbridge.hcMapPut(md5, entry)
                     self:showAfterCloseNotice(T(_("Hardcover couldn't record \"%1\": %2"),
                         tostring(entry.title), tostring(a)))
                 end
@@ -13974,7 +14004,7 @@ function Bookbridge:drainHardcoverPending()
             unmapped = { md5 = md5, rec = rec }
         end
     end
-    saveHardcoverPending(pending)
+    -- (nothing to save here: each record left the queue by itself, above)
     -- A token rejected in the loop above would fail this lookup too.
     if hc_rejected_token and hc_rejected_token == token then unmapped = nil end
     if unmapped then
@@ -14268,9 +14298,10 @@ function Bookbridge:resolveHardcoverMatch(md5, rec)
             return doHardcoverPushProgress(token, book_id, rec.percent, edition_id)
         end, {})
         if completed and ok then
-            self:clearHardcoverPending(md5)
+            Bookbridge.hcPendingDrop(md5, rec)
             map[md5].last_percent = rec.percent
-            map[md5].push_notified_error = nil; map[md5].no_pages_noticed = nil; saveHardcoverMap(map)
+            map[md5].push_notified_error = nil; map[md5].no_pages_noticed = nil
+            map = Bookbridge.hcMapPut(md5, map[md5])
             debugLog(string.format("[hc] pushed %s: page %s of %s", tostring(ft), tostring(a), tostring(b)))
             -- Silent, like the ordinary push in processHardcoverPending: the
             -- success toast's repaint is what flashes the Kindle screen. The
@@ -14279,7 +14310,8 @@ function Bookbridge:resolveHardcoverMatch(md5, rec)
             debugLog("[hc] push failed for " .. tostring(ft) .. ": " .. tostring(a))   -- stays pending; retried later
             -- Once per distinct error per book; see drainHardcoverPending.
             if completed and not hardcoverErrorIsTransient(a) and map[md5].push_notified_error ~= a then
-                map[md5].push_notified_error = a; saveHardcoverMap(map)
+                map[md5].push_notified_error = a
+                map = Bookbridge.hcMapPut(md5, map[md5])
                 self:showAfterCloseNotice(T(_("Hardcover couldn't record \"%1\": %2"), ft, tostring(a)))
             end
         end
@@ -14372,6 +14404,9 @@ function Bookbridge:pickHardcoverCandidate(md5, rec, candidates, token)
                 -- have shown the "best guess" review popup while parked in
                 -- Review matches -- see checkHardcoverFinishedBook's second
                 -- pass and its own comment.
+                -- (the file as it is at the tap, not as it was when this
+                -- list opened: a sync may have finished behind it)
+                map = loadHardcoverMap()
                 local prev_shown_date = map[md5] and map[md5].finish_qr_shown_date
                 map[md5] = { book_id = c.id, title = c.title, decision = "sync", finish_qr_shown_date = prev_shown_date }
                 saveHardcoverMap(map)
@@ -14393,8 +14428,8 @@ function Bookbridge:pickHardcoverCandidate(md5, rec, candidates, token)
                         -- (and every later one) sends it.
                         if completed and ok then
                             local m = loadHardcoverMap()
-                            if m[md5] then m[md5].last_percent = rec.percent; saveHardcoverMap(m) end
-                            self:clearHardcoverPending(md5)
+                            if m[md5] and m[md5].book_id == c.id then m[md5].last_percent = rec.percent; saveHardcoverMap(m) end
+                            Bookbridge.hcPendingDrop(md5, rec)
                         end
                         UIManager:scheduleIn(1, function() Trapper:wrap(function() self:processHardcoverPending() end) end)
                     end)
@@ -14406,6 +14441,7 @@ function Bookbridge:pickHardcoverCandidate(md5, rec, candidates, token)
         text = _("None of these -- don't sync this book"),
         callback = function()
             UIManager:close(dialog)
+            map = loadHardcoverMap()
             map[md5] = { decision = "skip", title = rec.title }; saveHardcoverMap(map); self:clearHardcoverPending(md5)
         end,
     }}

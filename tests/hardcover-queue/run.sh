@@ -36,6 +36,8 @@ awk '/^local function bookshelfPark/{f=1}                 f{print} f&&/^end$/{ex
 awk '/^function Bookbridge:hookBookshelfPark/{f=1}         f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:onCloseConfigMenu/{f=1}         f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:onBookshelfParked/{f=1}         f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
+for f in hcMapPut hcPendingDrop; do awk "/^function Bookbridge\\.$f\\(/{f=1} f{print} f&&/^end\$/{exit}" "$M" >> "$W/fns.lua"; done
+grep -q "function Bookbridge.hcPendingDrop" "$W/fns.lua" || { echo "FAIL  queue helpers not extracted"; exit 1; }
 grep -q "processHardcoverPending" "$W/fns.lua" || { echo "FAIL  extraction failed"; exit 1; }
 grep -q "onNetworkConnected"      "$W/fns.lua" || { echo "FAIL  onNetworkConnected not extracted"; exit 1; }
 
@@ -331,6 +333,30 @@ ck(noted, "...and logs that the two disagreed")
 ui.view = nil; PENDING = {}
 Bookbridge.captureReadingProgress({ hardcover_progress_sync = true, hardcover_token = "t", ui = ui })
 ck(PENDING.cap1 and math.abs(PENDING.cap1.percent - 0.40) < 1e-9, "no footer value -> falls back to the raw ratio")
+
+-- what is saved while a push is on the wire survives it: the queue and the
+-- match file are files, and a push yields for seconds
+do
+    local old_load, old_push = loadHardcoverMap, doHardcoverPushProgress
+    loadHardcoverMap = function() local c = {} for k, v in pairs(MAP) do local e = {} for k2, v2 in pairs(v) do e[k2] = v2 end c[k] = e end return c end
+    local sq = { hardcover_progress_sync = true, hardcover_token = "t", resolveHardcoverMatch = function() end }
+    PENDING = { a = { title = "A", percent = 0.30, at = 100 } }
+    MAP = { a = { decision = "sync", book_id = 1, title = "A", slug = "a" } }
+    doHardcoverPushProgress = function()
+        -- meanwhile: another book is closed, this one is read further and
+        -- captured again, and a match is picked under Review matches
+        PENDING = { a = { title = "A", percent = 0.35, at = 200 }, b = { title = "B", percent = 0.10, at = 200 } }
+        MAP.c = { decision = "sync", book_id = 3, title = "C" }
+        return true, 8, 382
+    end
+    Bookbridge.processHardcoverPending(sq)
+    ck(PENDING.b ~= nil and PENDING.b.percent == 0.10, "a book closed while another's push was on the wire stays queued")
+    ck(PENDING.a ~= nil and PENDING.a.percent == 0.35, "...and so does this book's own newer position")
+    ck(MAP.c ~= nil and MAP.c.book_id == 3, "a match picked meanwhile isn't written over")
+    ck(MAP.a and MAP.a.last_percent == 0.30, "...while the push that landed is recorded")
+    loadHardcoverMap, doHardcoverPushProgress = old_load, old_push
+    PENDING = {}; MAP = {}
+end
 
 -- asleep at 99% is still reading; a close at 99%, or asleep on the last page, is finished
 do
