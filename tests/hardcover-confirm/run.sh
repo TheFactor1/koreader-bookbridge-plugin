@@ -34,6 +34,8 @@ awk '/^function Bookbridge:pickHardcoverCandidate/{f=1} f{print} f&&/^end$/{exit
     "$REPO/bookbridge.koplugin/main.lua" >> "$W/confirm.lua"
 awk '/^function Bookbridge:showAfterCloseNotice/{f=1} f{print} f&&/^end$/{exit}' \
     "$REPO/bookbridge.koplugin/main.lua" >> "$W/confirm.lua"
+awk '/^function Bookbridge\.hcMapPut\(/{f=1} f{print} f&&/^end$/{exit}' \
+    "$REPO/bookbridge.koplugin/main.lua" >> "$W/confirm.lua"
 grep -q "resolveHardcoverMatch" "$W/confirm.lua" || { echo "FAIL  could not extract resolveHardcoverMatch"; exit 1; }
 
 cd "$KDIR" || exit 1
@@ -81,6 +83,8 @@ assert(load(io.open(SRC):read("*a")))()
 local pass, fail = 0, 0
 local function ck(c,m) if c then pass=pass+1; print("PASS  "..m) else fail=fail+1; print("FAIL  "..m) end end
 local CLEARED = {}
+-- (the queue's own drop is tests/hardcover-queue's; here only that it was asked for)
+Bookbridge.hcPendingDrop = function(md5) CLEARED[#CLEARED+1] = md5 end
 local function inst(extra)
     local t = { hardcover_token="t", clearHardcoverPending=function(_s, md5) CLEARED[#CLEARED+1]=md5 end,
                 showAfterCloseNotice = Bookbridge.showAfterCloseNotice }
