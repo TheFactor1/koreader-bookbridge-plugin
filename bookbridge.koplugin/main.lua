@@ -2630,6 +2630,77 @@ function Bookbridge:prefetchCovers(books)
     end
 end
 
+-- A page's missing covers, fetched in a subprocess while the page is already
+-- on screen; when they are in, the page is painted again with them -- if
+-- the menu is still open (whatever page it is on by then: that repaint asks
+-- for its own missing covers, so a reader paging quickly gets covers for
+-- the page they stopped on). One fetch at a time per menu. Each item ends
+-- with cover_path or _cover_fetch_failed set, so nothing is asked twice.
+-- The subprocess only writes files into the cover cache; nothing is read
+-- back from it but whether each file is there. It is always waited for,
+-- menu open or not, so it never lingers as a zombie.
+function Bookbridge.fetchCoversBehind(menu, items, server_url, session_cookie)
+    if menu._bb_cover_fetch then return end
+    local ffiutil = require("ffi/util")
+    local urls = {}
+    for i, item in ipairs(items) do urls[i] = item.cover_url end
+    local pid = ffiutil.runInSubProcess(function()
+        for i = 1, #urls do pcall(downloadCoverToPath, server_url, session_cookie, urls[i]) end
+    end)
+    if not pid then
+        -- no subprocess to be had: these stay without a cover
+        for _i, item in ipairs(items) do item._cover_fetch_failed = true end
+        return
+    end
+    menu._bb_cover_fetch = pid
+    if not menu._bb_cover_close_hooked then
+        menu._bb_cover_close_hooked = true
+        local orig_close = menu.onCloseWidget
+        menu.onCloseWidget = function(m, ...)
+            m._bb_cover_closed = true
+            if orig_close then return orig_close(m, ...) end
+        end
+    end
+    local started = os.time()
+    local poll
+    poll = function()
+        if not ffiutil.isSubProcessDone(pid) then
+            -- five covers at 30 s each is the most it should ever take
+            if os.time() - started > 180 then ffiutil.terminateSubProcess(pid) end
+            UIManager:scheduleIn(0.3, poll)
+            return
+        end
+        menu._bb_cover_fetch = nil
+        local got = false
+        for _i, item in ipairs(items) do
+            local path = COVER_CACHE_DIR .. "/" .. coverCacheKey(item.cover_url)
+            if lfs.attributes(path, "mode") == "file" then
+                item.cover_path = path
+                got = true
+            else
+                item._cover_fetch_failed = true
+            end
+        end
+        if got then evictOldCovers() end
+        if menu._bb_cover_closed then return end
+        -- Painted again only when a cover of the page now showing came in,
+        -- or that page still wants some (its turn to fetch).
+        local perpage = menu.perpage or #menu.item_table
+        local offset = ((menu.page or 1) - 1) * perpage
+        local repaint = false
+        for idx = 1, perpage do
+            local item = menu.item_table[offset + idx]
+            if item and item.cover_url and not item._cover_fetch_failed
+                and (not item.cover_path or item.state == nil) then
+                repaint = true
+                break
+            end
+        end
+        if repaint then menu:updateItems(nil, true) end
+    end
+    UIManager:scheduleIn(0.3, poll)
+end
+
 -- Embeds a small cover-image widget into a Menu's rows via item.state -- a
 -- stock, generic MenuItem field (confirmed by reading
 -- frontend/ui/widget/menu.lua directly: `local state_button = self.entry.state
@@ -2696,35 +2767,23 @@ local function attachCoverSupport(menu, shelfmark_self)
 
         -- Lazy top-up: only the first COVER_ITEMS_PER_PAGE books get
         -- prefetched before the menu is ever shown (see doSearch/
-        -- browseAuthorBibliography) -- with items_per_page forced down to
-        -- make room for covers, most result sets now span many more pages
-        -- than that, and downloading every one of them up front meant
-        -- waiting on covers for books the reader might never scroll to.
-        -- This fetches only the page that's actually about to be painted,
-        -- the first time it's visited. Plain direct calls, not wrapped in
-        -- Trapper's dismissable subprocess: this runs from a page-turn
-        -- tap, well after the Trapper:wrap() coroutine covering the
-        -- original search has already ended, so
-        -- dismissableRunInSubprocess would just silently fall back to an
-        -- equivalent blocking call anyway (confirmed by reading
-        -- ui/trapper.lua) -- a handful of images blocking briefly on a
-        -- page flip is a fair trade for a page load that no longer waits
-        -- on covers it may never need.
-        local fetched_any = false
+        -- browseAuthorBibliography); every later page fetches its own, the
+        -- first time it is visited. That fetch used to run right here,
+        -- before the page was painted: up to five downloads in a row on the
+        -- main process, so a page turn on a slow connection froze the
+        -- reader for as long as they took (each may wait 30 s), with
+        -- nothing on screen to say why and no way to stop it. Now the page
+        -- is painted straight away with the covers it has, and the missing
+        -- ones arrive behind it (see fetchCoversBehind).
+        local missing = {}
         for idx = 1, perpage do
             local item = self.item_table[idx_offset + idx]
             if item and item.cover_url and not item.cover_path and not item._cover_fetch_failed then
-                local path = downloadCoverToPath(server_url, session_cookie, item.cover_url)
-                if path then
-                    item.cover_path = path
-                    fetched_any = true
-                else
-                    item._cover_fetch_failed = true
-                end
+                missing[#missing + 1] = item
             end
         end
-        if fetched_any and lfs.attributes(COVER_CACHE_DIR, "mode") == "directory" then
-            evictOldCovers()
+        if #missing > 0 then
+            Bookbridge.fetchCoversBehind(self, missing, server_url, session_cookie)
         end
 
         for idx = 1, perpage do

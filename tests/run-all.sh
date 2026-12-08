@@ -234,6 +234,18 @@ if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"; ech
 elif [ $rc -eq 3 ]; then echo "SKIPPED  tls-check (no local KOReader or no openssl)"; skipped="${skipped:+$skipped, }tls-check"
 else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
 
+section "Cover pages (a page turn doesn't wait for its covers)"
+out=$(bash tests/cover-pages/run.sh 2>&1); rc=$?
+if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
+elif [ $rc -eq 3 ]; then echo "SKIPPED  cover-pages (no local KOReader)"; skipped="${skipped:+$skipped, }cover-pages"
+else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
+
+section "Cover pages, live (desktop KOReader, a slow server, pages turned and the menu closed mid-fetch)"
+out=$(bash tests/cover-pages/live.sh 2>&1); rc=$?
+if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
+elif [ $rc -eq 3 ]; then echo "SKIPPED  cover-pages live (no local KOReader)"; skipped="${skipped:+$skipped, }cover-pages-live"
+else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
+
 section "Rename migration (a Bookbridge build inside the old shelfmark.koplugin folder moves itself)"
 out=$(bash tests/rename-migration/run.sh 2>&1); rc=$?
 if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks -- copies itself, disables the old folder, offers a restart, then removes the old folder"

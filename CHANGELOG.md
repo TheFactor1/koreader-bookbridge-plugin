@@ -53,6 +53,47 @@ work" items.
   instead of once per book; the cover cache is measured every ten minutes
   instead of after every results page.
 
+Six more, the same day, each found by a reviewer and each reproduced before
+it was changed (the duplicate upload excepted: that one was read, not run).
+Tested: series titles, the certificate check (a local server with a trusted
+certificate for the wrong site is refused; GitHub itself passes), asleep at
+99%, the typing link, and cover pages (also driven in the desktop KOReader
+against a slow server).
+
+- **Hardcover: books of a series written "Series: Book" are told apart.**
+  "The Expanse: Caliban's War" was matched without asking to the more-read
+  "The Expanse: Leviathan Wakes", because titles were compared with
+  everything after the colon dropped. That part now counts when both titles
+  have one. A subtitle on one side only ("Sapiens" / "Sapiens: A Brief
+  History of Humankind") still matches silently; a bare series name with
+  several of its books on offer goes to Review matches.
+- **Updates and companions: GitHub's certificate is checked.** KOReader's
+  HTTPS checks nothing by default, so someone on the same network could
+  have answered an update check with their own files. For GitHub's hosts
+  the certificate chain is now checked against KOReader's own list of
+  authorities and the certificate's name against the site, on every
+  redirect. A failed check refuses the download and says so ("check this
+  reader's date and time" -- a wrong clock is the usual cause). An update
+  address of your own, Anna's mirrors and covers connect as before. A
+  KOReader without `data/ca-bundle.crt` can't check: that is logged and the
+  download goes ahead as it always did.
+- **Hardcover: a book asleep at 99% isn't marked Read.** Letting the reader
+  sleep with the book open counted 99% as finished, and it woke to the
+  review code. Asleep, a book is finished only on its last page; closing it
+  keeps the 99% rule.
+- **Sync: stopping a sync can't cause a duplicate upload.** Which books had
+  been uploaded was written down only when the run ended, so a run stopped
+  after an upload sent the same book again next time. It is written after
+  each upload now.
+- **Type on your phone: the link stops working once it has sent
+  something.** It stayed good for the rest of its ten minutes. A dialog with
+  several boxes (a login) keeps it for two minutes after each send, so the
+  next box needs no second scan.
+- **Search results: turning a page no longer waits for covers.** Pages
+  after the first downloaded their covers before appearing -- up to five in
+  a row, with the reader frozen meanwhile. The page appears at once and its
+  covers are painted in when they arrive.
+
 ## 2026-11-12 — v0.9.9
 
 - **The Reading Ledger is no longer offered.** Bookbridge stops listing it
