@@ -203,6 +203,32 @@ do
     OL_RESULT = nil; IDENT_RESULT = nil
 end
 
+-- series written as "Series: Book": the part after the colon tells siblings apart
+do
+    local function doc(id, title, users)
+        return { document = { id = id, title = title, author_names = { "James S. A. Corey" }, users_count = users, compilation = false } }
+    end
+    local function series(title)
+        IDENT_RESULT = nil; OL_RESULT = nil
+        FIXTURE = { data = { search = { ids = {}, results = { hits = {
+            doc(1, "The Expanse: Leviathan Wakes", 9000), doc(2, "The Expanse: Caliban's War", 4000) } } } } }
+        local id, _t, _a, _e, _r, c = fn("tok", title, "James S. A. Corey")
+        return id, c
+    end
+    local id, c = series("The Expanse: Caliban's War")
+    ck_simple(id == 2 and c == true, "\"Series: Book 2\" matches book 2, not the more-read book 1")
+    id, c = series("The Expanse: Babylon's Ashes")
+    ck_simple(c == false, "\"Series: a book Hardcover didn't return\" -> review, never a sibling")
+    id, c = series("The Expanse")
+    ck_simple(c == false, "the bare series name with two \"Series: Book\" candidates -> review")
+    -- a subtitle on one side only is still the same book
+    FIXTURE = { data = { search = { ids = {}, results = { hits = { doc(7, "Sapiens: A Brief History of Humankind", 9000) } } } } }
+    id, _t, _a, _e, _r, c = fn("tok", "Sapiens", "James S. A. Corey")
+    ck_simple(id == 7 and c == true, "\"Title\" still matches \"Title: Subtitle\" silently")
+    id, _t, _a, _e, _r, c = fn("tok", "Sapiens: A Brief History", "James S. A. Corey")
+    ck_simple(id == 7 and c == true, "  ...and a shortened subtitle too")
+end
+
 print(pass.." passed, "..fail.." failed")
 os.exit(fail == 0 and 0 or 1)
 LUA

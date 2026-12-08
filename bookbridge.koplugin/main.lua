@@ -3027,7 +3027,27 @@ local function doHardcoverFindBook(token, title, author, lang, identifiers)
         t = t:gsub("^the ", ""):gsub("^an ", ""):gsub("^a ", "")
         return t
     end
+    -- "The Expanse: Leviathan Wakes" and "The Expanse: Caliban's War" are the
+    -- same title once the part after the colon is dropped, and the more-read
+    -- sibling then won silently. So that part counts when both sides have
+    -- one: equal, or one a shortened form of the other ("A Brief History" /
+    -- "A Brief History of Humankind"). A subtitle on one side only still
+    -- matches, as before.
+    local function tail(t)
+        local rest = (t or ""):match(":(.*)$")
+        if not rest then return "" end
+        return norm((rest:gsub(":", " ")))
+    end
+    local function sameTitle(a, b)
+        local ha, hb = norm(a), norm(b)
+        if ha == "" or ha ~= hb then return false end
+        local ta, tb = tail(a), tail(b)
+        if ta == "" or tb == "" or ta == tb then return true end
+        if #ta > #tb then ta, tb = tb, ta end
+        return tb:sub(1, #ta + 1) == ta .. " "
+    end
     local want = norm(title)
+    local want_tail = tail(title)
     local lt = (title or ""):lower()
     local local_omnibus = lt:find("omnibus", 1, true) or lt:find("complete", 1, true) or lt:find("collection", 1, true)
         or lt:find("novels", 1, true) or lt:find("trilogy", 1, true) or lt:find("box set", 1, true) or lt:find("books 1", 1, true)
@@ -3069,7 +3089,8 @@ local function doHardcoverFindBook(token, title, author, lang, identifiers)
         end
         if c.author_hit then score = score + 3 end
         local have = norm(c.title)
-        c.title_exact = (want ~= "" and have == want)
+        c.title_exact = sameTitle(title, c.title)
+        c.title_tail = tail(c.title)
         if c.title_exact then score = score + 3
         elseif want ~= "" and have ~= "" and (have:find(want, 1, true) or want:find(have, 1, true)) then score = score + 1 end
         if c.compilation then score = score + (local_omnibus and 1 or -2) end
@@ -3080,6 +3101,21 @@ local function doHardcoverFindBook(token, title, author, lang, identifiers)
     local chosen = candidates[1]
     local confident = chosen.title_exact and not (chosen.compilation and not local_omnibus)
         and ((surname and chosen.author_hit ~= nil) or (not surname and (chosen.users or 0) >= 50))
+    -- A bare series name ("The Expanse") fits every "The Expanse: ..." book
+    -- equally: when the file's title has nothing after a colon and the
+    -- matching candidates disagree there, nothing says which one it is.
+    if confident and want_tail == "" then
+        for _, c in ipairs(candidates) do
+            -- (only a rival by the same author counts: a study guide or a
+            -- summary by someone else is no reason to ask)
+            if c ~= chosen and c.title_exact and c.title_tail ~= chosen.title_tail
+                and c.title_tail ~= "" and chosen.title_tail ~= ""
+                and (c.author_hit ~= nil) == (chosen.author_hit ~= nil) then
+                confident = false
+                break
+            end
+        end
+    end
 
     -- The full ranked list travels along so the review list can offer the
     -- alternatives; confidence is the sixth value. users (readers/shelved
@@ -3100,7 +3136,7 @@ local function doHardcoverFindBook(token, title, author, lang, identifiers)
     if not confident then
         local docs = doOpenLibraryIsbns(title, author)
         for _, d in ipairs(docs or {}) do
-            local ok_title = want ~= "" and norm(d.title) == want
+            local ok_title = sameTitle(title, d.title)
             -- Open Library's primary author name may be the native script
             -- ("Όμηρος"); its alternative names carry the Latin forms ("Homer").
             local ok_author = (#surnames == 0)
