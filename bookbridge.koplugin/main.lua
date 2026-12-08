@@ -6100,8 +6100,12 @@ end
 --
 -- Returns nil on any failure, and the caller then falls back to the
 -- per-book check -- this is an optimization, never a source of truth.
+-- (CATALOG_PAGE is Calibre-Web's default page size, kept only as a name for
+-- it: the loop steps by what each page actually held, because "books per
+-- page" is a setting -- at 25 a page, stepping 60 skipped 35 of every 60
+-- books, silently.)
 local CATALOG_PAGE = 60
-local CATALOG_MAX_PAGES = 60 -- 3600 books; a runaway loop guard, not a real limit
+local CATALOG_MAX_PAGES = 600 -- a runaway loop guard, not a real limit
 local function fetchCwaCatalog(cwa_url, cwa_username, cwa_password, socks5_proxy)
     local catalog, offset = { __authors = {} }, 0
     for _page = 1, CATALOG_MAX_PAGES do
@@ -6134,7 +6138,7 @@ local function fetchCwaCatalog(cwa_url, cwa_username, cwa_password, socks5_proxy
             end
         end
         if found == 0 then break end
-        offset = offset + CATALOG_PAGE
+        offset = offset + found
     end
     return catalog
 end
