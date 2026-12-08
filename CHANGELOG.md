@@ -4,6 +4,50 @@ Plain-language notes on what changed and why. Build ids refer to the
 `build` field in `shelfmark.koplugin/manifest.json`, which is what
 **Shelfmark → Check for updates** compares against.
 
+## 2026-12-08 — v0.9.10
+
+A bug sweep: four reviewers read the whole plugin, and each fix below has a
+test (or says where it doesn't).
+
+- **Hardcover: closing a book from the Bookshelf home screen counts as a
+  close again**, every time. Since the rename to Bookbridge only the first
+  park of a session did; later ones waited for the real close (30-40 s idle,
+  or opening the menu).
+- **Hardcover: a book it can't record stops being retried on every close.**
+  A push Hardcover refuses for good ("no page count for this edition", a
+  deleted book) was sent again on every close, wake and Wi-Fi connect, for
+  days. It's now asked again every 6 hours; the progress stays queued and
+  goes through by itself if Hardcover's record is fixed.
+- **Hardcover: nothing is sent while offline.** Each close or wake without
+  Wi-Fi used to start a helper and wait out a connection timeout.
+- **Hardcover: picking a book in Review matches while offline keeps the
+  waiting progress** instead of dropping it.
+- **Sync: a changed book whose re-download failed is tried again next
+  sync.** It used to be marked as checked and skipped from then on.
+  *(No new test: the change is one condition; the sync dry-run and live
+  sync still pass.)*
+- **Set up another device: "any language" stays "any language".** A blank
+  Hardcover language arrived as English, which pushed non-English releases
+  to the bottom of every search. A Kindle that reaches your servers over
+  Tailscale also gets its proxy back straight after an import.
+- **Searching: one failed request to Shelfmark no longer slows every search
+  until restart**, and **"Also ask ..." asks only the sources not asked
+  yet**, keeping the files already found.
+- **Downloads: big books can finish.** A book download had 60 seconds in
+  all; it now has 15 minutes, and still stops after 15 seconds of silence.
+- **Downloads: getting a book again from Anna's Archive replaces the old
+  copy** instead of leaving the new one behind as a `.downloading` file.
+- **Covers: a cancelled cover fetch no longer leaves a broken cover** in
+  the cache.
+- **Saved state can't be half-written.** The Hardcover choices, the record
+  of synced books and the pending lists are written to a new file and
+  swapped in; a full disk or a power cut mid-save used to be able to empty
+  them (and an emptied sync record uploads every book again).
+- **Less work:** the Hardcover menu reads its match file once per paint
+  instead of three times; the sync writes its progress once per percent
+  instead of once per book; the cover cache is measured every ten minutes
+  instead of after every results page.
+
 ## 2026-11-12 — v0.9.9
 
 - **The Reading Ledger is no longer offered.** Bookbridge stops listing it
