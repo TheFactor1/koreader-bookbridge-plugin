@@ -13423,6 +13423,7 @@ end
 -- A trigger that arrives during a run is not dropped: it gets one follow-up
 -- run afterwards, which sees anything captured in the meantime. The stale
 -- limit means a run that never came back can't disable syncing for good.
+local HC_PERMANENT_RETRY = 6 * 3600   -- a refused (non-network) push is retried this often, not on every close
 local HC_PROCESS_STALE = 600   -- seconds
 function Bookbridge:processHardcoverPending()
     local now = os.time()
@@ -13490,6 +13491,18 @@ function Bookbridge:drainHardcoverPending()
         map = loadHardcoverMap()
         if next(pending) == nil then debugLog("[hc] process: nothing else pending"); return end
     end
+    -- Offline, every push below would fork a process and then wait out a
+    -- connect timeout, on each close and wake of an offline sitting. The
+    -- records stay queued; onNetworkConnected runs this again when Wi-Fi is up.
+    -- (The finished-book check above stays ahead of this: its review QR for an
+    -- unmatched book needs no network.)
+    do
+        local ok_nm, NetworkMgr = pcall(require, "ui/network/manager")
+        if ok_nm and type(NetworkMgr) == "table" and NetworkMgr.isOnline and not NetworkMgr:isOnline() then
+            debugLog("[hc] process: offline -- leaving the queue for the next connection")
+            return
+        end
+    end
     local token = self.hardcover_token
     local Trapper = require("ui/trapper")
     local n = 0; for _ in pairs(pending) do n = n + 1 end
@@ -13516,6 +13529,16 @@ function Bookbridge:drainHardcoverPending()
             -- a second close re-captured it. Nothing to tell Hardcover; the
             -- phone log showed every book pushed twice at the same page.
             pending[md5] = nil
+        elseif entry and entry.decision == "sync" and entry.book_id
+                and entry.push_failed_at and os.time() >= entry.push_failed_at
+                and os.time() - entry.push_failed_at < HC_PERMANENT_RETRY then
+            -- A push Hardcover refused for a reason that isn't the network
+            -- ("no page count for this edition", a deleted book) failed the
+            -- same way on every close, wake and Wi-Fi connect -- a forked
+            -- process and a request each time, for days (device logs,
+            -- 2026-09-18..10-02). It still heals by itself if the cause
+            -- clears, but is asked again only every few hours. The record
+            -- stays queued.
         elseif entry and entry.decision == "sync" and entry.book_id then
             -- {} trap, not false/a string: a TrapWidget (visible or invisible)
             -- is dismissed by ANY queued gesture/keypress, and the reader ->
@@ -13531,6 +13554,7 @@ function Bookbridge:drainHardcoverPending()
                 pending[md5] = nil
                 entry.last_percent = rec.percent
                 entry.push_notified_error = nil; entry.no_pages_noticed = nil  -- re-arm the failure notice
+                entry.push_failed_at = nil
                 map[md5] = entry; saveHardcoverMap(map)
                 debugLog(string.format("[hc] pushed %s: page %s of %s", tostring(entry.title), tostring(a), tostring(b)))
                 -- No toast here any more (2026-09-18): this fires on every
@@ -13600,6 +13624,11 @@ function Bookbridge:drainHardcoverPending()
                 -- the same thing, honoured so an upgraded device doesn't repeat it.
                 local already_said = entry.push_notified_error == a
                     or (b == "no_pages" and entry.no_pages_noticed)
+                if completed and not hardcoverErrorIsTransient(a)
+                        and not tostring(a):find(HC_TOKEN_REJECTED, 1, true) then
+                    entry.push_failed_at = os.time()
+                    map[md5] = entry; saveHardcoverMap(map)
+                end
                 if completed and not hardcoverErrorIsTransient(a) and not already_said then
                     entry.push_notified_error = a; entry.no_pages_noticed = nil
                     map[md5] = entry; saveHardcoverMap(map)
@@ -14028,10 +14057,18 @@ function Bookbridge:pickHardcoverCandidate(md5, rec, candidates, token)
                 elseif rec.percent then
                     local Trapper = require("ui/trapper")
                     Trapper:wrap(function()
-                        Trapper:dismissableRunInSubprocess(function()
+                        local completed, ok = Trapper:dismissableRunInSubprocess(function()
                             return doHardcoverPushProgress(token, c.id, rec.percent)
                         end, {})
-                        self:clearHardcoverPending(md5)
+                        -- Only a push that landed empties the queue. Cleared
+                        -- unconditionally, a pick made offline threw the
+                        -- waiting progress away; left queued, the drain below
+                        -- (and every later one) sends it.
+                        if completed and ok then
+                            local m = loadHardcoverMap()
+                            if m[md5] then m[md5].last_percent = rec.percent; saveHardcoverMap(m) end
+                            self:clearHardcoverPending(md5)
+                        end
                         UIManager:scheduleIn(1, function() Trapper:wrap(function() self:processHardcoverPending() end) end)
                     end)
                 end
@@ -14175,7 +14212,11 @@ function Bookbridge:hookBookshelfPark()
         local parked = orig(...)
         if parked then
             local ok, rui = pcall(function() return require("apps/reader/readerui").instance end)
-            local sm = ok and rui and rui.shelfmark
+            -- ui.bookbridge since the 2026-09-08 rename; ui.shelfmark was never
+            -- set after it, so this wrap caught nothing and every park after
+            -- the first (the CloseConfigMenu fallback stops once hooked)
+            -- waited for the real close.
+            local sm = ok and rui and (rui.bookbridge or rui.shelfmark)
             if sm and sm.onBookshelfParked then pcall(function() sm:onBookshelfParked() end) end
         end
         return parked

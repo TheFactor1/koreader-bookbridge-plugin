@@ -20,7 +20,7 @@ KDIR=${KOREADER_DIR:-$(ls -d ~/.local/opt/koreader-*/lib/koreader 2>/dev/null | 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M="$REPO/bookbridge.koplugin/main.lua"
 awk '/^local function hardcoverErrorIsTransient/{f=1}   f{print} f&&/^end$/{exit}' "$M" >  "$W/fns.lua"
-grep -E '^local HC_PROCESS_STALE = ' "$M" >> "$W/fns.lua"
+grep -E '^local HC_PROCESS_STALE = |^local HC_PERMANENT_RETRY = ' "$M" >> "$W/fns.lua"
 grep -E '^local HC_TOKEN_REJECTED = |^local hc_rejected_token = ' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:processHardcoverPending/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:drainHardcoverPending/{f=1}   f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
@@ -57,6 +57,8 @@ local shown = {}
 UIManager = { scheduleIn = function(_s,d,f) scheduled[#scheduled+1]={delay=d,fn=f} end, show=function(_s,w) shown[#shown+1]=w end }
 InfoMessage = { new = function(_s,t) return t end }
 package.loaded["device"] = { isDesktop = function() return true end }
+ONLINE = true
+package.loaded["ui/network/manager"] = { isOnline = function() return ONLINE end }
 package.loaded["ui/trapper"] = {
     wrap = function(_s,f) return f() end,
     dismissableRunInSubprocess = function(_s,f) return true, f() end,
@@ -127,6 +129,18 @@ ck(#shown == 0, "...and pushes silently (success toast removed on purpose in 6a7
 ck(next(PENDING) == nil, "a successful push clears the queue entry")
 ck(MAP.m.last_percent == 0.2, "...and remembers the position it pushed")
 
+-- offline: nothing is forked or sent, and the record waits for the connection
+do
+  ONLINE = false
+  PENDING = { m = { title="X", percent=0.4 } }; MAP = { m = { decision="sync", book_id=42, title="X", last_percent=0.2 } }; PUSHES = 0
+  Bookbridge.processHardcoverPending(s3)
+  ck(PUSHES == 0 and PENDING.m ~= nil, "offline: no push attempted, progress stays queued")
+  ONLINE = true
+  Bookbridge.processHardcoverPending(s3)
+  ck(PUSHES == 1 and PENDING.m == nil, "...and it goes out on the next run once online")
+  MAP = { m = { decision="sync", book_id=42, title="X", last_percent=0.2 } }   -- as the cases below expect
+end
+
 -- same position again (suspend/resume re-capture) -> no push, entry cleared
 PENDING = { m = { title="X", percent=0.2 } }; PUSHES = 0
 Bookbridge.processHardcoverPending(s3)
@@ -136,8 +150,10 @@ PENDING = { m = { title="X", percent=0.25 } }; PUSHES = 0
 Bookbridge.processHardcoverPending(s3)
 ck(PUSHES == 1 and MAP.m.last_percent == 0.25, "changed position -> pushed, position updated")
 
--- 3b. an edition with no page count fails permanently: announce it ONCE, then
--- keep retrying silently (reported 2026-09-23: the notice returned on every close)
+-- 3b. an edition with no page count fails permanently: announce it ONCE
+-- (reported 2026-09-23: the notice returned on every close), and ask Hardcover
+-- again only every few hours, not on every close/wake/Wi-Fi connect (device
+-- logs 2026-09-18..10-02: the same book pushed and refused for days).
 do
   local NOPAGES = "Hardcover has no page count for this edition -- can't record progress."
   doHardcoverPushProgress = function() PUSHES = PUSHES + 1; return false, NOPAGES, "no_pages" end
@@ -147,17 +163,23 @@ do
   shown = {}; PUSHES = 0
   for i = 1, 3 do PENDING = { g = { title = "G", percent = 0.1 + i / 100 } }; sn:processHardcoverPending() end
   local notes = 0; for _, w in ipairs(shown) do if tostring(w.text or w):find("no page count", 1, true) then notes = notes + 1 end end
-  ck(PUSHES == 3 and notes == 1, "no page count: retried every close, but announced only once (got "..notes..")")
+  ck(PUSHES == 1 and notes == 1, "no page count: three closes send ONE push and one notice (sent "..PUSHES..", said "..notes..")")
   ck(PENDING.g ~= nil and MAP.g.push_notified_error == NOPAGES, "...record stays queued for a later retry, and remembers it said so")
+  MAP.g.push_failed_at = os.time() - 7 * 3600
+  PENDING = { g = { title = "G", percent = 0.2 } }; sn:processHardcoverPending()
+  ck(PUSHES == 2 and notes == 1 and #shown == 1, "...asked again once the wait has passed, still without a second notice (sent "..PUSHES..")")
+  MAP.g.push_failed_at = os.time() - 7 * 3600
   -- a later success re-arms the notice, so a genuinely new failure is still reported
   doHardcoverPushProgress = function() PUSHES = PUSHES + 1; return true, 8, 382 end
   PENDING = { g = { title = "G", percent = 0.5 } }; sn:processHardcoverPending()
   ck(MAP.g.no_pages_noticed == nil, "successful push clears the flag (notice re-armed)")
+  ck(MAP.g.push_failed_at == nil and PENDING.g == nil, "...and ends the wait")
   -- any other permanent error: said once per book too, not on every close
   doHardcoverPushProgress = function() PUSHES = PUSHES + 1; return false, "Book not found" end
   MAP.h = { decision = "sync", book_id = 7, title = "H" }; shown = {}; PUSHES = 0
   for i = 1, 3 do PENDING = { h = { title = "H", percent = 0.2 + i / 100 } }; sn:processHardcoverPending() end
-  ck(PUSHES == 3 and #shown == 1, "a book deleted on Hardcover: retried each close, announced once (got " .. #shown .. ")")
+  ck(PUSHES == 1 and #shown == 1, "a book deleted on Hardcover: one push for three closes, announced once (sent " .. PUSHES .. ", said " .. #shown .. ")")
+  MAP.h.push_failed_at = os.time() - 7 * 3600
   -- ...but a DIFFERENT error is new information, so it is said
   doHardcoverPushProgress = function() PUSHES = PUSHES + 1; return false, "Edition was merged" end
   PENDING = { h = { title = "H", percent = 0.3 } }; sn:processHardcoverPending()
@@ -316,7 +338,7 @@ do
     local sm = { onCloseDocument = function() closes = closes + 1 end,
         hookBookshelfPark = Bookbridge.hookBookshelfPark, onCloseConfigMenu = Bookbridge.onCloseConfigMenu,
         onBookshelfParked = Bookbridge.onBookshelfParked }
-    package.loaded["apps/reader/readerui"] = { instance = { shelfmark = sm } }
+    package.loaded["apps/reader/readerui"] = { instance = { bookbridge = sm } }   -- the name KOReader registers the plugin under
     ck(sm:hookBookshelfPark() == false, "no Bookshelf park module loaded -> nothing to hook")
     local parked = false
     package.loaded["lib/bookshelf_reader_park"] = { park = function() parked = true; return true end, isParked = function() return parked end }
