@@ -31,6 +31,8 @@ socketutil = { set_timeout = function() end, reset_timeout = function() end, tab
                TIMEOUT_CODE = "timeout", SINK_TIMEOUT_CODE = "sink_timeout" }
 local LOG = {}
 debugLog = function(m) LOG[#LOG + 1] = m end
+-- (the certificate check is for GitHub hosts only; these requests are to stand-ins)
+Bookbridge = { verifiedTls = function() return nil end, tlsRefused = function() return false end }
 stripJsonNull = function(v) return v end
 makeSocks5Socket = function() end
 local function read(p) local f = assert(io.open(p, "rb")); local d = f:read("*a"); f:close(); return d end
