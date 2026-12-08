@@ -75,10 +75,23 @@ local function readest(st, settings)
     function rs:pullBookStats() CALLS[#CALLS + 1] = "pull" end
     function rs:syncBooksLibrary(mode) CALLS[#CALLS + 1] = "books:" .. mode end
     function rs:getLibraryStore() return self.st end
+    function rs:pushBookConfig() end
+    function rs:scheduleBackgroundPull() end
     return rs
 end
 Bookbridge = {}
+CO = { installedVersion = function() return "test" end }
 assert(load(io.open(W .. "/fns.lua"):read("*a")))()
+-- (SYNC.missing looks for the names Bookbridge calls inside Readest: the
+-- stand-in modules get any this test doesn't otherwise need)
+local function standInNames()
+    for _unused, need in ipairs(SYNC.NEEDS.modules) do
+        local m = package.loaded[need[1]] or {}
+        package.loaded[need[1]] = m
+        for i = 2, #need do m[need[i]] = m[need[i]] or function() end end
+    end
+end
+standInNames()
 local pass, fail = 0, 0
 local function ck(c, m) if c then pass = pass + 1; print("PASS  " .. m) else fail = fail + 1; print("FAIL  " .. m) end end
 local function bb(t)
@@ -231,6 +244,28 @@ DQ.running = false
 reset()
 bb({ ui = { readest = rs8 }, readest_library_upload = "off", readest_download = "off" }):syncNow("manual", true); drain()
 ck(#DQ.started == 0, "downloads switched off: nothing comes down")
+
+-- Readest's book list can't be fetched: nothing goes up or down on a guess
+reset(); LIST.ok = false
+local b_nl = bb({ ui = { readest = readest(store({})) } })
+b_nl:syncNow("manual", true); drain()
+ck(#UP.calls == 0 and #DQ.started == 0, "the cloud book list can't be fetched: no book is uploaded or downloaded")
+ck(CALLS[1] == "push" and CALLS[2] == "pull", "  ...statistics still go up and down")
+ck(SHOWN[#SHOWN] and SHOWN[#SHOWN].text:find("book list couldn't be fetched", 1, true), "  ...and Sync now says so")
+reset()
+b_nl:syncNow("manual", true); drain()
+ck(#UP.calls > 0, "  ...the next run, with the list back, uploads")
+
+-- a Readest that renamed a function Bookbridge calls: said, and the rest still runs
+reset()
+local rs9 = readest(store({}))
+rs9.pullBookStats = nil
+bb({ ui = { readest = rs9 }, readest_library_upload = "off", readest_download = "off" }):syncNow("manual", true); drain()
+ck(SHOWN[1] and SHOWN[1].text:find("pullBookStats", 1, true) and SHOWN[1].text:find("Bookbridge update", 1, true), "a Readest without pullBookStats: Sync now names it and asks for a Bookbridge update")
+ck(CALLS[1] == "push" and CALLS[2] == "books:both", "  ...and the steps it still has are run (statistics up, the book list)")
+reset()
+bb({ ui = { readest = rs9 }, readest_library_upload = "off", readest_download = "off" }):syncNow("wake"); drain()
+ck(#SHOWN == 0 and CALLS[1] == "push", "  ...an automatic run says nothing on screen and still runs")
 
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

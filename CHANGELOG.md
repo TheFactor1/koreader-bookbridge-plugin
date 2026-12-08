@@ -4,6 +4,42 @@ Plain-language notes on what changed and why. Build ids refer to the
 `build` field in `shelfmark.koplugin/manifest.json`, which is what
 **Shelfmark → Check for updates** compares against.
 
+## 2026-12-08 — v0.9.11
+
+Readest sync. Bookbridge doesn't talk to Readest's servers itself: it calls
+functions inside Readest's own plugin, and Readest updates itself. Every
+call was compared, argument by argument, with Readest 0.12.12 and 0.12.26:
+all of them fit. Tested: the check below against the real sources of both
+versions and in the desktop KOReader with the real 0.12.26 (clean, then
+with two functions renamed on purpose); the two fixes against stand-ins.
+Not tested against Readest's servers.
+
+- **A Readest that renamed something Bookbridge uses is said**, instead of
+  one step of the sync quietly not happening. Status & setup shows "Update
+  Bookbridge" on the Readest row, **Sync now** names what is missing, and
+  the debug log has the list. It only reports: every step Readest still has
+  runs as before. It compares names, so a function that kept its name and
+  changed what it takes is not seen.
+- **Sync: no books go up or down when Readest's book list couldn't be
+  fetched.** Without the list this device can't tell which of its books are
+  already in the cloud or were removed from it, and it used to carry on
+  regardless: on a new sign-in with a failed fetch that could upload the
+  library a second time and bring removed books back. Statistics still
+  sync; **Sync now** says the list couldn't be fetched.
+- **"Upload books I read": not a very big file, and not to a full
+  account.** Readest's upload holds the screen until the file is sent, and
+  the book being read had no size limit (the library upload stops at
+  40 MB). A full account was also tried again at every sitting; it now
+  waits a day, like the library upload.
+
+Found by the same review and left for now: the "Synced" time and the
+ten-minute wait are set even when nothing got through; a book the server
+refuses is tried again every run, ahead of the others; Sync now reports
+success when the statistics calls failed; a download that fails shows
+Readest's own message again every run; books uploaded from the library
+folder carry the file name as their title; "storage full" is remembered
+for the device, not per account.
+
 ## 2026-12-08 — v0.9.10
 
 A bug sweep: four reviewers read the whole plugin. Tested here: the

@@ -717,7 +717,7 @@ end
 -- step to derive this from git, so it has to be kept in sync manually
 -- (matches the tag pushed via `gh release create`, e.g. this is "0.3.0"
 -- for tag "v0.3.0").
-local PLUGIN_VERSION = "0.9.10"
+local PLUGIN_VERSION = "0.9.11"
 local UPDATE_REPO = "TheFactor1/koreader-bookbridge-plugin"
 
 -- This file's own directory on disk, derived from the currently-executing
@@ -15231,6 +15231,13 @@ function Bookbridge:autoUploadToReadest()
             debugLog("[readest] auto-upload: already in Readest -- " .. tostring(existing.title))
             return
         end
+        -- (Readest's upload holds the screen until the file is sent: not a
+        -- very big one in the middle of reading, and nothing to a full account)
+        local allowed, why = self:readestUploadAllowed(file)
+        if not allowed then
+            debugLog("[readest] auto-upload: " .. tostring(why))
+            return
+        end
         local NetworkMgr = require("ui/network/manager")
         if not NetworkMgr:isOnline() then
             debugLog("[readest] auto-upload: offline -- next sitting will try again")
@@ -15305,6 +15312,56 @@ end
 function SYNC.online()
     local ok, NetworkMgr = pcall(require, "ui/network/manager")
     return ok and NetworkMgr and NetworkMgr:isOnline() or false
+end
+
+-- What Bookbridge calls inside Readest's plugin. Readest updates itself, and
+-- a function it renamed used to cost one step of the sync with nothing to
+-- show for it but a line in the debug log. Names only: a function that kept
+-- its name and changed what it takes is not seen here.
+SYNC.NEEDS = {
+    plugin = { "pushBookStats", "pullBookStats", "pushBookConfig", "scheduleBackgroundPull", "getLibraryStore" },
+    modules = {
+        { "library.syncbooks", "syncBooks", "uploadAndRecord" },
+        { "library.downloadqueue", "start" },
+        { "library.librarystore", "_getRowRaw", "upsertBook", "listCloudOnlyBooks" },
+        { "library.exts" },
+        { "readest_syncauth", "login" },
+        { "readest_syncconfig", "getMetaHash" },
+    },
+}
+
+-- -> the names this Readest no longer has ({} when all is there). It only
+-- reports: nothing is refused on its word, each step still runs and fails
+-- by itself. A module that is there on disk and won't load yet is not
+-- "gone" (Readest can arrive seconds after Bookbridge), and the answer is
+-- kept only once every module could be looked at.
+function SYNC.missing(rs)
+    if type(rs) ~= "table" then return {} end
+    if SYNC.missing_for == rs and SYNC.missing_list then return SYNC.missing_list end
+    local gone, sure = {}, true
+    for _unused, name in ipairs(SYNC.NEEDS.plugin) do
+        if type(rs[name]) ~= "function" then gone[#gone + 1] = name end
+    end
+    for _unused, need in ipairs(SYNC.NEEDS.modules) do
+        local ok, mod = pcall(require, need[1])
+        if ok and type(mod) == "table" then
+            for i = 2, #need do
+                if type(mod[need[i]]) ~= "function" then gone[#gone + 1] = need[1] .. "." .. need[i] end
+            end
+        else
+            local file = type(rs.path) == "string" and rs.path .. "/" .. need[1]:gsub("%.", "/") .. ".lua"
+            if file and lfs.attributes(file, "mode") == "file" then sure = false
+            elseif file then gone[#gone + 1] = need[1] end
+        end
+    end
+    if sure then
+        SYNC.missing_for, SYNC.missing_list = rs, gone
+        if #gone > 0 then
+            debugLog("[sync] this Readest (" .. tostring(CO.installedVersion("readest") or "?")
+                .. ") no longer has: " .. table.concat(gone, ", "))
+        end
+    end
+    return gone
 end
 
 -- Book files under a folder (four levels down, like the Ledger's library),
@@ -15390,19 +15447,23 @@ end
 -- Readest at a glance, for the status screen and the Reading Ledger:
 -- { installed, loaded, signed_in, auto_sync, label } -- label one of
 -- "Not installed", "Restart needed", "Disabled", "Not signed in",
--- "Auto sync off", "Storage full", "Synced 5 min ago", "Ready".
+-- "Auto sync off", "Update Bookbridge" (Readest renamed something
+-- Bookbridge calls), "Storage full", "Synced 5 min ago", "Ready".
 function Bookbridge:readestState()
     local st = self:companionState("readest")
     local rs = self.ui and self.ui.readest
     local s = type(rs) == "table" and type(rs.settings) == "table" and rs.settings or nil
     local out = { installed = st.installed or s ~= nil, loaded = s ~= nil, disabled = st.disabled,
         signed_in = s ~= nil and s.access_token ~= nil and s.user_id ~= nil, auto_sync = s ~= nil and s.auto_sync == true }
+    -- (a Readest that renamed something Bookbridge calls: said here, not only in the log)
+    out.missing = s ~= nil and SYNC.missing(rs) or {}
     local ago = self.readest_last_sync and os.time() - self.readest_last_sync
     if not out.installed then out.label = _("Not installed")
     elseif st.disabled then out.label = _("Disabled")
     elseif not out.loaded then out.label = _("Restart needed")
     elseif not out.signed_in then out.label = _("Not signed in")
     elseif not out.auto_sync then out.label = _("Auto sync off")
+    elseif #out.missing > 0 then out.label = _("Update Bookbridge")
     elseif self.readest_quota_full_at and os.time() - self.readest_quota_full_at < SYNC.QUOTA_BACKOFF then out.label = _("Storage full")
     elseif ago and ago < 3600 then out.label = T(_("Synced %1 min ago"), math.max(1, math.floor(ago / 60)))
     elseif ago and ago < 86400 then out.label = T(_("Synced %1 h ago"), math.floor(ago / 3600))
@@ -15508,6 +15569,20 @@ function Bookbridge:readestSyncReady()
     return SYNC.readest(self) ~= nil
 end
 
+-- May this file go up to Readest now? Not one over the size limit (the
+-- upload holds the screen), and not while the account is full.
+-- -> true | false, why (for the debug log)
+function Bookbridge:readestUploadAllowed(file)
+    local size = lfs.attributes(file, "size")
+    if size and size > SYNC.UPLOAD_MAX_BYTES then
+        return false, "too big to send while reading (" .. tostring(math.floor(size / 1048576)) .. " MB)"
+    end
+    if self.readest_quota_full_at and os.time() - self.readest_quota_full_at < SYNC.QUOTA_BACKOFF then
+        return false, "Readest storage was full less than a day ago"
+    end
+    return true
+end
+
 -- Bring this device in step with the others (see SYNC above). reason:
 -- "ledger", "wake", "network", "sleep" (statistics up only) or "manual"
 -- (interactive: says what happened, or why it can't).
@@ -15520,6 +15595,12 @@ function Bookbridge:syncNow(reason, interactive)
     if not SYNC.online() then
         if interactive then UIManager:show(InfoMessage:new{ text = _("Connect to Wi-Fi to sync with your other devices.") }) end
         return false
+    end
+    if interactive then
+        local gone = SYNC.missing(rs)
+        if #gone > 0 then
+            UIManager:show(InfoMessage:new{ text = T(_("This version of Readest has changed something Bookbridge uses (%1), so part of the sync may not happen. Check for a Bookbridge update."), table.concat(gone, ", ")) })
+        end
     end
     -- (the sleep push doesn't count: a wake right after it must still pull)
     if not interactive and reason ~= "sleep" and os.time() - SYNC.last < SYNC.MIN_GAP then return false end
@@ -15552,10 +15633,20 @@ function Bookbridge:syncNow(reason, interactive)
     if store and okb and type(books) == "table" and books.syncBooks then
         local okl, lerr = pcall(books.syncBooks, { sync_auth = require("readest_syncauth"), sync_path = rs.path,
             settings = rs.settings, store = store }, "both", function(success, msg)
-                if not success then debugLog("[sync] library list: " .. tostring(msg)) end
+                -- (without Readest's list, this device can't tell which of its
+                -- books are already in the cloud, or were removed from it:
+                -- sending them now would upload them again and bring removed
+                -- ones back. Next run.)
+                if not success then
+                    debugLog("[sync] library list: " .. tostring(msg) .. " -- no books up or down this run")
+                    if interactive then
+                        UIManager:show(InfoMessage:new{ text = _("Reading statistics were sent, but Readest's book list couldn't be fetched, so no books went up or down. Try again in a moment."), timeout = 6 })
+                    end
+                    return
+                end
                 UIManager:scheduleIn(0.5, passes)
             end)
-        if not okl then debugLog("[sync] library list failed: " .. tostring(lerr)); UIManager:scheduleIn(2, passes) end
+        if not okl then debugLog("[sync] library list failed: " .. tostring(lerr) .. " -- no books up or down this run") end
     else
         pcall(rs.syncBooksLibrary, rs, "both", false)
         UIManager:scheduleIn(5, passes)

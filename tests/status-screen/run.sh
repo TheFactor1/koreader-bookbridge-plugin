@@ -13,7 +13,7 @@ M="$REPO/bookbridge.koplugin/main.lua"
   # the companions (CO) and sources (SRC) blocks: the status screen lists both
   awk '/^-- ===== CO begin/{f=1} f{print} f&&/^-- ===== CO end/{exit}' "$M"
   awk '/^-- ===== SRC begin/{f=1} f{print} f&&/^-- ===== SRC end/{exit}' "$M"
-  awk '/^-- ===== SYNC begin/{f=1} f{print} f&&/^-- ===== SYNC end/{exit}' "$M"
+  awk '/^-- ===== SYNC begin/{f=1} f{print} f&&/^-- ===== SYNC end/{exit}' "$M" | sed 's/^local SYNC = {/SYNC = {/'
   for f in statusCheckedLabel statusShort; do awk "/^local function $f/{f=1} f{print} f&&/^end\$/{exit}" "$M"; done
   for f in readestState readestNext readestSignIn readestWelcome readestOnboard libraryDir openLibraryFolder showStartHere collectStatusRows showStatus checkConnections runStatusChecks saveAndVerify autoTailscaleProxy showServiceError maybeShowFirstRunSetup editServerSettings phoneButtonRow showHostingGuide applyAnnasExtra companionStatusRows companionState sourcesSummary sourcesInOrder sourcesConfigured; do awk "/^function Bookbridge:$f/{f=1} f{print} f&&/^end\$/{exit}" "$M"; done
   echo 'return function() return hc_rejected_token end, function(v) hc_rejected_token = v end'
@@ -92,6 +92,8 @@ ck(row(rows, "Shelfmark").mandatory == "Not set up" and row(rows, "Calibre-Web")
 -- A configured Kindle, nothing checked yet
 REG = { a = {}, b = {}, c = {} }
 local ok_rs = { settings = { access_token = "t", user_id = "u", auto_sync = true } }
+-- (the functions Bookbridge calls inside Readest: a Readest without one of them says so on its row)
+for _unused, name in ipairs(SYNC.NEEDS.plugin) do ok_rs[name] = function() end end
 local b = bb({ server_url = "http://s", username = "matt", password = "p", cwa_url = "http://c", cwa_username = "admin",
     hardcover_token = "tok", hardcover_progress_sync = true, update_url = "http://u", auto_update = true,
     ui = { readest = ok_rs }, download_dir = "/mnt/us/books" })
@@ -145,6 +147,11 @@ do
     b_up.readest_quota_full_at = os.time() - 60
     ck(row(b_up:collectStatusRows(), "Readest").mandatory == "Storage full", "Readest row: storage full is said")
     ck(row(rows, "Readest").text:find("library & sync", 1, true), "Readest row: your library and sync, every device")
+    b_up.readest_quota_full_at = nil
+    local kept = ok_rs.pullBookStats
+    ok_rs.pullBookStats = nil; SYNC.missing_for = nil
+    ck(row(b_up:collectStatusRows(), "Readest").mandatory == "Update Bookbridge", "Readest row: a Readest that renamed something Bookbridge calls is said")
+    ok_rs.pullBookStats = kept; SYNC.missing_for = nil
 end
 ck(row(rows, "Updates").mandatory == "Automatic", "Updates: 'Automatic'")
 ck(row(rows, "Phone clipboard") == nil, "no 'Phone clipboard' row (v0.9.8: the receiver runs only for Type on your phone / Set up another device)")

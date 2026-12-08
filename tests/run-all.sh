@@ -145,6 +145,12 @@ if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
 elif [ $rc -eq 3 ]; then echo "SKIPPED  readest-sync (no local KOReader)"; skipped="${skipped:+$skipped, }readest-sync"
 else echo "$out" | grep -E '^FAIL|rror'; echo "FAIL"; fail=1; fi
 
+section "Readest still has every function Bookbridge calls (real Readest sources, names only)"
+out=$(bash tests/readest-compat/run.sh 2>&1); rc=$?
+if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
+elif [ $rc -eq 3 ]; then echo "SKIPPED  readest-compat (no Readest copy or no local KOReader)"; skipped="${skipped:+$skipped, }readest-compat"
+else echo "$out" | grep -E '^FAIL|rror'; echo "FAIL"; fail=1; fi
+
 section "A book read goes up to Readest without stopping a page turn (after the page is drawn; cover from the open book)"
 out=$(bash tests/readest-auto-upload/run.sh 2>&1); rc=$?
 if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"

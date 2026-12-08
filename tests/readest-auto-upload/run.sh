@@ -14,6 +14,8 @@ KDIR=${KOREADER_DIR:-$(ls -d ~/.local/opt/koreader-*/lib/koreader 2>/dev/null | 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M="$REPO/bookbridge.koplugin/main.lua"
 awk '/^local READEST_AUTO_UPLOAD_PAGES/{f=1} f{print} f&&/^function Bookbridge:autoUploadToReadest\(/{g=1} g&&/^end$/{exit}' "$M" > "$W/fns.lua"
+awk '/^function Bookbridge:readestUploadAllowed\(/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
+grep -q "function Bookbridge:readestUploadAllowed" "$W/fns.lua" || { echo "FAIL  could not extract readestUploadAllowed"; exit 1; }
 grep -q "function Bookbridge:readestCoverFromOpenBook" "$W/fns.lua" && grep -q "function Bookbridge:autoUploadToReadest" "$W/fns.lua" \
   || { echo "FAIL  extraction failed"; exit 1; }
 head -c 4000 /dev/urandom > "$W/book.epub"
@@ -53,6 +55,7 @@ end }
 Bookbridge = {}
 assert(load(io.open(W .. "/fns.lua"):read("*a")))()
 local pass, fail = 0, 0
+SYNC = { UPLOAD_MAX_BYTES = 40 * 1024 * 1024, QUOTA_BACKOFF = 24 * 3600 }   -- (the real table's two limits)
 local function ck(c, m) if c then pass = pass + 1; print("PASS  " .. m) else fail = fail + 1; print("FAIL  " .. m) end end
 
 local n_book = 0
@@ -142,6 +145,28 @@ reset()
 b = newBook({ upload = false })
 for _ = 1, 8 do b:onPageUpdate() end
 ck(#Q == 0, "upload switched off: nothing scheduled")
+
+-- 8. a very big file isn't sent in the middle of reading (the upload holds the screen)
+reset()
+b, hash, ui = newBook()
+SYNC.UPLOAD_MAX_BYTES = 1000
+for _ = 1, 5 do b:onPageUpdate() end
+while run1() do end
+ck(#UP == 0, "a file over the size limit: not uploaded while reading")
+SYNC.UPLOAD_MAX_BYTES = 40 * 1024 * 1024
+-- 9. a full Readest account isn't tried again at every sitting
+reset()
+b, hash, ui = newBook()
+b.readest_quota_full_at = os.time() - 3600
+for _ = 1, 5 do b:onPageUpdate() end
+while run1() do end
+ck(#UP == 0, "storage full an hour ago: not uploaded")
+reset()
+b, hash, ui = newBook()
+b.readest_quota_full_at = os.time() - 25 * 3600
+for _ = 1, 5 do b:onPageUpdate() end
+while run1() do end
+ck(#UP == 1, "storage full more than a day ago: tried again")
 
 print(string.format("%d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

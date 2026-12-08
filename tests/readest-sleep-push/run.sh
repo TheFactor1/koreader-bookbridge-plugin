@@ -21,6 +21,8 @@ grep -E '^local READEST_AUTO_UPLOAD_PAGES = ' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:onPageUpdate/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:loadSettings/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:autoUploadToReadest/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
+echo 'SYNC = { UPLOAD_MAX_BYTES = 40 * 1024 * 1024, QUOTA_BACKOFF = 24 * 3600 }' >> "$W/fns.lua"
+awk '/^function Bookbridge:readestUploadAllowed/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 awk '/^function Bookbridge:pullReadestPositionWhenOnline/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/fns.lua"
 grep -q "pushBookConfig" "$W/fns.lua" || { echo "FAIL  extraction failed"; exit 1; }
 if [ -f "$RD/main.lua" ]; then
@@ -33,6 +35,8 @@ cd "$KDIR" || exit 1
 W="$W" RD="$RD" ./luajit - <<'LUA'
 package.path = "frontend/?.lua;common/?.lua;" .. package.path
 local W = os.getenv("W")
+package.cpath = "common/?.so;libs/?.so;" .. package.cpath
+lfs = require("libs/libkoreader-lfs")   -- (the upload looks at the file's size)
 local logs = {}
 debugLog = function(m) logs[#logs + 1] = m end
 local ONLINE = true
