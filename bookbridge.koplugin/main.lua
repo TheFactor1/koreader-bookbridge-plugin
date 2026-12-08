@@ -7677,6 +7677,12 @@ local function doSyncLibrary(cwa_url, cwa_username, cwa_password, socks5_proxy, 
                         -- Remember it so a slow/mismatched import never leads
                         -- to a re-upload on the next run.
                         pending_uploads[path] = { title = fname, at = os.time() }
+                        -- Written now, not at the end of the run: a sync
+                        -- runs in a subprocess a tap can stop at any moment,
+                        -- and an upload nothing remembered was uploaded
+                        -- again by the next sync -- a duplicate in the
+                        -- library, the very thing this list prevents.
+                        savePendingUploads(pending_uploads)
                         addLine(T(_("  [%1] uploaded."), fname))
                     elseif up_err then
                         addLine(T(_("  [%1] upload failed: %2"), fname, up_err))
