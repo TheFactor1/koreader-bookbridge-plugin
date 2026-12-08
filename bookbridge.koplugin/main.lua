@@ -5199,7 +5199,10 @@ function PAIR.apply(bb, tbl)
     local n = 0
     for _unused, k in ipairs(PAIR.FIELDS) do
         local v = tbl[k]
-        if v == "" then v = nil end
+        -- (A blank Hardcover language means "any language", and is stored as
+        -- "": turned into nil it came back as the default "en" at the next
+        -- start, and non-English releases then scored as wrong-language.)
+        if v == "" and k ~= "hardcover_language" then v = nil end
         if v ~= nil then n = n + 1 end
         bb[k] = v
     end
@@ -5983,8 +5986,13 @@ local function doSyncLibrary(cwa_url, cwa_username, cwa_password, socks5_proxy, 
     -- own a slice of the bar and fill it at whatever granularity it has.
     -- nil progress_path (the regression harness, and any caller that just
     -- doesn't want progress) makes every one of these a no-op.
+    local last_reported_pct
     local function reportProgress(pct)
         if not progress_path then return end
+        -- One write per whole percent, not per book: a 1500-book library was
+        -- 1500 open/write/close cycles on the reader's flash every sync.
+        if math.floor(pct) == last_reported_pct then return end
+        last_reported_pct = math.floor(pct)
         local f = io.open(progress_path, "w")
         if not f then return end
         f:write(tostring(math.floor(pct)), "\n")
@@ -6162,7 +6170,10 @@ local function doSyncLibrary(cwa_url, cwa_username, cwa_password, socks5_proxy, 
             -- (OPDS "2026-09-05T23:50:17+00:00" vs ajax
             -- "2026-09-05 23:50:17.226593+00:00"), and conflating them would
             -- make every book look changed once and re-download the library.
-            if cat and cat.updated and status ~= "gone" and status ~= "unreachable" then
+            -- Only a check that ended with this book current: stamped after a
+            -- "failed" re-download, the next sync saw matching stamps, skipped
+            -- the book and never fetched the changed copy again.
+            if cat and cat.updated and (status == "unchanged" or status == "synced") then
                 entry.opds_updated = cat.updated
             end
             if status == "synced" then
@@ -8126,7 +8137,7 @@ local function logSyncReport(label, report, unmatched)
         debugLog("[sync] " .. tostring(line))
         local f, t = tostring(line):match("Found (%d+) book%(s%) locally, (%d+) already tracked")
         if f then c.found, c.tracked = f, t end
-        if line:find("] matched existing CWA book", 1, true) or line:find("] matches already%-tracked") then c.matched = c.matched + 1 end
+        if line:find("] matched existing Calibre-Web book", 1, true) or line:find("] matches already%-tracked") then c.matched = c.matched + 1 end
         if line:find("] uploaded.", 1, true) then c.uploaded = c.uploaded + 1 end
         if line:find("hadn't imported it yet", 1, true) then c.importing = c.importing + 1 end
         if line:find("upload failed", 1, true) or line:find("couldn't", 1, true) then c.failed = c.failed + 1 end
@@ -9696,6 +9707,11 @@ function Bookbridge:applyPairingText(pairing_text)
                 return
             end
             local n = PAIR.apply(self, settings_tbl)
+            -- A phone or desktop sender has no proxy, so the import just
+            -- cleared this reader's: a Kindle that reaches these servers over
+            -- Tailscale gets its own back now, not at the next "Check
+            -- connections".
+            pcall(function() self:autoTailscaleProxy() end)
             self:saveAllSettings(_("Settings imported."))
             debugLog("[pair] imported " .. n .. " field(s) over " .. p.kind)
             if not PAIR.offerCompanions(self, settings_tbl.wants) then self:showStatus() end
@@ -11421,7 +11437,10 @@ function Bookbridge:shelfmarkOtherSources()
             end
         end
     end
-    self._sm_sources = out or false
+    -- Remembered for the session only when Shelfmark answered: a cancel or a
+    -- timeout stored as "doesn't say" sent every later search down the
+    -- ask-everything path (direct_download's ~25 s bot check) until restart.
+    if out or (type(code) == "number" and code ~= 200) then self._sm_sources = out or false end
     return out
 end
 

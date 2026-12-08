@@ -253,6 +253,11 @@ local B4 = reader({})
 PAIR.apply(B4, { socks5_proxy = "127.0.0.1:1055", server_url = "http://s" })
 ck(B4.socks5_proxy == nil and B4.server_url == "http://s", "a desktop importing a Kindle's settings drops the Tailscale proxy")
 DEVICE.isDesktop = function() return false end
+do  -- "any language" (blank) survives an import; other blanks still clear
+    local B5 = reader({}); B5.hardcover_language = "en"; B5.server_url = "http://keep"
+    PAIR.apply(B5, { hardcover_language = "", server_url = "" })
+    ck(B5.hardcover_language == "" and B5.server_url == nil, "import: a blank Hardcover language stays 'any', a blank server is cleared")
+end
 lfs.attributes = function(p) if p:find("koplugin$") then return "directory" end end
 msgs = {}; CB = {}
 ck(PAIR.offerCompanions(B4, { "zlibrary", "readest" }) == false and #CB == 0, "B already has both companions: no offer")
