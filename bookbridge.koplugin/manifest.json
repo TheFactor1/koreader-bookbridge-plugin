@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "version": "0.9.10",
-  "build": "b3b2d0e+dirty",
-  "generated": "2026-12-08T09:38:42-05:00",
+  "build": "2c49797",
+  "generated": "2026-12-08T09:38:47-05:00",
   "files": {
     "main.lua": { "sha256": "a7aae9b05087ef12524e6f35f17b03ade312b8b3e6f77d7dfc22af17d6cdc92d", "size": 833146 },
     "_meta.lua": { "sha256": "24dc8f860126b2bd5e5ff49d64d5bc80df152dc26eaffa3be167fbd64f68e6e5", "size": 276 }
