@@ -6,8 +6,14 @@ Plain-language notes on what changed and why. Build ids refer to the
 
 ## 2026-12-08 — v0.9.10
 
-A bug sweep: four reviewers read the whole plugin, and each fix below has a
-test (or says where it doesn't).
+A bug sweep: four reviewers read the whole plugin. Tested here: the
+Bookshelf park (against the real Bookshelf plugin, twice in a row), the
+Hardcover retry wait and Wi-Fi-off behaviour, the import language, the
+Shelfmark source list, "Also ask", and the safe saving of state files. Not
+separately tested, changed by reading the code: the Review-matches pick,
+the failed re-download retry, the proxy after an import, the Anna's
+re-download, the cover cache, the 15-minute download limit and the "Less
+work" items.
 
 - **Hardcover: closing a book from the Bookshelf home screen counts as a
   close again**, every time. Since the rename to Bookbridge only the first
@@ -16,16 +22,15 @@ test (or says where it doesn't).
 - **Hardcover: a book it can't record stops being retried on every close.**
   A push Hardcover refuses for good ("no page count for this edition", a
   deleted book) was sent again on every close, wake and Wi-Fi connect, for
-  days. It's now asked again every 6 hours; the progress stays queued and
-  goes through by itself if Hardcover's record is fixed.
-- **Hardcover: nothing is sent while offline.** Each close or wake without
-  Wi-Fi used to start a helper and wait out a connection timeout.
+  days. "No page count" is now asked again every 6 hours, other refusals
+  every half hour; the progress stays queued and goes through by itself if
+  Hardcover's record is fixed.
+- **Hardcover: nothing is sent while Wi-Fi is off.** Each close or wake
+  used to start a helper and wait out a connection timeout.
 - **Hardcover: picking a book in Review matches while offline keeps the
   waiting progress** instead of dropping it.
 - **Sync: a changed book whose re-download failed is tried again next
   sync.** It used to be marked as checked and skipped from then on.
-  *(No new test: the change is one condition; the sync dry-run and live
-  sync still pass.)*
 - **Set up another device: "any language" stays "any language".** A blank
   Hardcover language arrived as English, which pushed non-English releases
   to the bottom of every search. A Kindle that reaches your servers over

@@ -303,6 +303,24 @@ do
     package.loaded["zlibrary.api"].search = old_search
 end
 
+-- Shelfmark's source list: an answer is remembered for the session, a failed
+-- or cancelled ask is not (remembered, every later search took the slow
+-- ask-everything path until restart)
+do
+    local asks, reply = 0, nil
+    local b9 = { apiRequest = function() asks = asks + 1; return reply and reply[1], reply and reply[2] end }
+    reply = { "Cancelled.", nil }
+    ck(Bookbridge.shelfmarkOtherSources(b9) == nil and b9._sm_sources == nil, "a cancelled or timed-out ask is not remembered")
+    reply = { { { name = "prowlarr", enabled = true }, { name = "direct_download", enabled = true } }, 200 }
+    local got = Bookbridge.shelfmarkOtherSources(b9)
+    ck(asks == 2 and type(got) == "table" and #got == 1 and got[1] == "prowlarr", "...so the next search asks again, and gets the list")
+    Bookbridge.shelfmarkOtherSources(b9)
+    ck(asks == 2, "an answer is asked for once a session")
+    local b10 = { apiRequest = function() asks = asks + 1; return nil, 404 end }
+    Bookbridge.shelfmarkOtherSources(b10); Bookbridge.shelfmarkOtherSources(b10)
+    ck(asks == 3 and b10._sm_sources == false, "a Shelfmark without the endpoint (404) is remembered too")
+end
+
 -- a source switched on but not ready is named, never skipped in silence
 do
     local api_mod, cfg_mod = package.loaded["zlibrary.api"], package.loaded["zlibrary.config"]

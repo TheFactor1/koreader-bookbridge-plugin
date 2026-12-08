@@ -58,7 +58,8 @@ UIManager = { scheduleIn = function(_s,d,f) scheduled[#scheduled+1]={delay=d,fn=
 InfoMessage = { new = function(_s,t) return t end }
 package.loaded["device"] = { isDesktop = function() return true end }
 ONLINE = true
-package.loaded["ui/network/manager"] = { isOnline = function() return ONLINE end }
+package.loaded["ui/network/manager"] = { isWifiOn = function() return ONLINE end,
+    isOnline = function() error("isOnline resolves a hostname: never from the close path") end }
 package.loaded["ui/trapper"] = {
     wrap = function(_s,f) return f() end,
     dismissableRunInSubprocess = function(_s,f) return true, f() end,
@@ -134,7 +135,7 @@ do
   ONLINE = false
   PENDING = { m = { title="X", percent=0.4 } }; MAP = { m = { decision="sync", book_id=42, title="X", last_percent=0.2 } }; PUSHES = 0
   Bookbridge.processHardcoverPending(s3)
-  ck(PUSHES == 0 and PENDING.m ~= nil, "offline: no push attempted, progress stays queued")
+  ck(PUSHES == 0 and PENDING.m ~= nil, "Wi-Fi off: no push attempted, progress stays queued")
   ONLINE = true
   Bookbridge.processHardcoverPending(s3)
   ck(PUSHES == 1 and PENDING.m == nil, "...and it goes out on the next run once online")
@@ -179,7 +180,8 @@ do
   MAP.h = { decision = "sync", book_id = 7, title = "H" }; shown = {}; PUSHES = 0
   for i = 1, 3 do PENDING = { h = { title = "H", percent = 0.2 + i / 100 } }; sn:processHardcoverPending() end
   ck(PUSHES == 1 and #shown == 1, "a book deleted on Hardcover: one push for three closes, announced once (sent " .. PUSHES .. ", said " .. #shown .. ")")
-  MAP.h.push_failed_at = os.time() - 7 * 3600
+  ck(MAP.h.push_failed_wait == 1800 and MAP.g.push_failed_wait == nil, "...asked again after half an hour (only 'no page count' waits six)")
+  MAP.h.push_failed_at = os.time() - 1801
   -- ...but a DIFFERENT error is new information, so it is said
   doHardcoverPushProgress = function() PUSHES = PUSHES + 1; return false, "Edition was merged" end
   PENDING = { h = { title = "H", percent = 0.3 } }; sn:processHardcoverPending()

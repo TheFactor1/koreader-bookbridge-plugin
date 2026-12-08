@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "0.9.10",
-  "build": "d307367",
-  "generated": "2026-12-08T06:14:19-05:00",
+  "build": "096a70a+dirty",
+  "generated": "2026-12-08T06:23:09-05:00",
   "files": {
-    "main.lua": { "sha256": "4717b5b09739be53fdcdb8f8efdf293ef0bbd5a58d5e251c39ac8e2dc3185557", "size": 815323 },
+    "main.lua": { "sha256": "0f3a250b55e7ca4c102223e802eaaa218c861b166ac7719f3c40b1e0b822b513", "size": 816253 },
     "_meta.lua": { "sha256": "24dc8f860126b2bd5e5ff49d64d5bc80df152dc26eaffa3be167fbd64f68e6e5", "size": 276 }
   }
 }

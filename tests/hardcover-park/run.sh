@@ -85,6 +85,20 @@ sleep 3
 n_cap=$(grep -c "captured" "$SET/shelfmark-debug.log"); [ "$n_cap" = 1 ] && say PASS "captured exactly once" || { say FAIL "captured $n_cap times"; fail=1; }
 grep -q "process: 1 pending" "$SET/shelfmark-debug.log" && say PASS "sync ran right after the park" || { say FAIL "no sync after park"; fail=1; }
 [ "$(curl -s --max-time 3 "$I/ui/document/file" | tr -d '"')" = "$BOOK" ] && say PASS "reader still alive underneath (parked, not closed)" || say INFO "reader gone (real close happened)"
+# 4. back into the book and Home again: the SECOND park of a session. The first
+# is caught by the CloseConfigMenu fallback when the park module loads late;
+# from then on only the Park.park wrap listens -- and from the rename to
+# Bookbridge until 0.9.10 that wrap looked the plugin up under its old name
+# and caught nothing, so every later park waited for the real close.
+sleep 4   # (past the 5 s debounce on a repeated park)
+# (Bookshelf's own toggle flips back into the parked book; opening the file
+# again would close and reopen it -- a real close, not an unpark)
+curl -s --max-time 8 "$I/event/ToggleBookshelf" >/dev/null
+sleep 3
+curl -s --max-time 8 "$I/event/Home" >/dev/null
+for i in $(seq 1 12); do [ "$(grep -c "parked under the shelf" "$SET/shelfmark-debug.log")" -ge 2 ] && break; sleep 0.5; done
+n_park=$(grep -c "parked under the shelf: treating it as the close" "$SET/shelfmark-debug.log")
+[ "$n_park" = 2 ] && say PASS "a second park is treated as a close too" || { say FAIL "second park not detected (park lines: $n_park)"; fail=1; }
 echo "stack after Home: $(stack)"
 grep -E "ERROR|Traceback|attempt to" "$W/koreader.log" | grep -v "Font " | grep -q . && { say FAIL "KOReader logged an error:"; grep -E "ERROR|Traceback|attempt to" "$W/koreader.log" | grep -v "Font " | head -3; fail=1; } || say PASS "no KOReader errors (font warning aside)"
 echo "--- debug log:"; grep "\[hc\]" "$SET/shelfmark-debug.log" | cut -c1-150

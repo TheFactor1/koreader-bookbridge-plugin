@@ -13464,6 +13464,7 @@ function Bookbridge:checkHardcoverFinishedBook(pending, map)
                             -- automatically retried again.
                             entry.book_id = best_book_id
                             entry.edition_id = best_edition_id
+                            entry.push_failed_at, entry.push_failed_wait = nil, nil   -- a different edition: ask now
                             entry.slug = slug
                             entry.decision = "sync"
                             entry.finish_answer = { rating = rec.koreader_rating, review = rec.koreader_review }
@@ -13493,7 +13494,7 @@ end
 -- A trigger that arrives during a run is not dropped: it gets one follow-up
 -- run afterwards, which sees anything captured in the meantime. The stale
 -- limit means a run that never came back can't disable syncing for good.
-local HC_PERMANENT_RETRY = 6 * 3600   -- a refused (non-network) push is retried this often, not on every close
+local HC_PERMANENT_RETRY = 6 * 3600   -- a push refused for "no page count" is retried this often, not on every close
 local HC_PROCESS_STALE = 600   -- seconds
 function Bookbridge:processHardcoverPending()
     local now = os.time()
@@ -13568,8 +13569,12 @@ function Bookbridge:drainHardcoverPending()
     -- unmatched book needs no network.)
     do
         local ok_nm, NetworkMgr = pcall(require, "ui/network/manager")
-        if ok_nm and type(NetworkMgr) == "table" and NetworkMgr.isOnline and not NetworkMgr:isOnline() then
-            debugLog("[hc] process: offline -- leaving the queue for the next connection")
+        -- isWifiOn, not isOnline: isOnline resolves a hostname, which on a
+        -- reader with Wi-Fi up but no route blocks with no timeout -- on the
+        -- UI thread, at every close and wake. Wi-Fi switched off is the cheap,
+        -- certain case, and the common one on a Kindle.
+        if ok_nm and type(NetworkMgr) == "table" and NetworkMgr.isWifiOn and NetworkMgr:isWifiOn() == false then
+            debugLog("[hc] process: Wi-Fi is off -- leaving the queue for the next connection")
             return
         end
     end
@@ -13601,7 +13606,7 @@ function Bookbridge:drainHardcoverPending()
             pending[md5] = nil
         elseif entry and entry.decision == "sync" and entry.book_id
                 and entry.push_failed_at and os.time() >= entry.push_failed_at
-                and os.time() - entry.push_failed_at < HC_PERMANENT_RETRY then
+                and os.time() - entry.push_failed_at < (entry.push_failed_wait or HC_PERMANENT_RETRY) then
             -- A push Hardcover refused for a reason that isn't the network
             -- ("no page count for this edition", a deleted book) failed the
             -- same way on every close, wake and Wi-Fi connect -- a forked
@@ -13624,7 +13629,7 @@ function Bookbridge:drainHardcoverPending()
                 pending[md5] = nil
                 entry.last_percent = rec.percent
                 entry.push_notified_error = nil; entry.no_pages_noticed = nil  -- re-arm the failure notice
-                entry.push_failed_at = nil
+                entry.push_failed_at = nil; entry.push_failed_wait = nil
                 map[md5] = entry; saveHardcoverMap(map)
                 debugLog(string.format("[hc] pushed %s: page %s of %s", tostring(entry.title), tostring(a), tostring(b)))
                 -- No toast here any more (2026-09-18): this fires on every
@@ -13697,6 +13702,12 @@ function Bookbridge:drainHardcoverPending()
                 if completed and not hardcoverErrorIsTransient(a)
                         and not tostring(a):find(HC_TOKEN_REJECTED, 1, true) then
                     entry.push_failed_at = os.time()
+                    -- "No page count" can only change when someone edits the
+                    -- book on Hardcover: the long wait. Anything else that
+                    -- isn't plainly the network (an unreadable answer behind a
+                    -- hotel login page, a throttling message, a deleted book)
+                    -- might clear sooner: half an hour.
+                    entry.push_failed_wait = b ~= "no_pages" and 1800 or nil
                     map[md5] = entry; saveHardcoverMap(map)
                 end
                 if completed and not hardcoverErrorIsTransient(a) and not already_said then
