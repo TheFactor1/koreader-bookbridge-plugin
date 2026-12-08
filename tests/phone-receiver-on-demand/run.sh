@@ -14,6 +14,10 @@ for f in startClipboardReceiver stopClipboardReceiver stopReceiverWhenIdle onClo
     awk "/^function Bookbridge:$f\\(/{f=1} f{print} f&&/^end\$/{exit}" "$M"
 done > "$W/fns.lua"
 grep -q "function Bookbridge:stopReceiverWhenIdle" "$W/fns.lua" || { echo "FAIL  extraction failed"; exit 1; }
+# the phone's page and the handler behind it (the typing link ends with its first send)
+awk '/^local PHONE_PAGE = /{f=1} f{print} f&&/\]==\]$/{exit}' "$M" | sed 's/^local PHONE_PAGE/PHONE_PAGE/' > "$W/handler.lua"
+awk '/^function Bookbridge:_onClipboardRequest\(/{f=1} f{print} f&&/^end$/{exit}' "$M" >> "$W/handler.lua"
+grep -q "function Bookbridge:_onClipboardRequest" "$W/handler.lua" || { echo "FAIL  handler extraction failed"; exit 1; }
 # the starts that made it always-on: plugin start-up and every wake
 awk '/^function Bookbridge:init\(/{f=1} f{print} f&&/^end$/{exit}' "$M" > "$W/init.lua"
 awk '/^function Bookbridge:onResume\(/{f=1} f{print} f&&/^end$/{exit}' "$M" > "$W/resume.lua"
@@ -106,6 +110,65 @@ ck(CLIP.server == nil and not listening() and #QUEUE == 0 and CLIP.grace == nil,
 CLIP.session = nil
 other:stopReceiverWhenIdle()
 ck(CLIP.server == nil and #QUEUE == 0, "nothing open: nothing to stop, nothing scheduled")
+
+-- the typing link: good until something is sent, then over
+do
+    package.loaded["util"] = { urlDecode = function(v) return (v:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end }
+    T = function(str, a) return (str:gsub("%%1", tostring(a))) end
+    InfoMessage = { new = function(_s, o) return o end }
+    package.loaded["ui/widget/notification"] = { notify = function() end }
+    UIManager.isWidgetShown = function() return false end
+    UIManager.close = function() end; UIManager.show = function() end
+    package.loaded["device"].input = { setClipboardText = function() end }
+    local BOX
+    findFocusedInputText = function() return BOX end
+    dofile(W .. "/handler.lua")
+    local sent
+    Bookbridge._clipboardSend = function(_s, _c, code, html) sent = { code = code, html = html } end
+    Bookbridge._onPairRequest = function() end
+    local function post(token, text)
+        local body = "t=" .. token .. "&text=" .. text
+        local me = new()
+        me:_onClipboardRequest("POST /type HTTP/1.1\r\nContent-Length: " .. #body .. "\r\n\r\n",
+            { receive = function() return body end })
+        return sent.html
+    end
+    local function form_open(html) return not html:find("{{", 1, true) and not html:find(" hidden", 1, true) end
+    local typed = {}
+    BOX = { addChars = function(_s, t) typed[#typed + 1] = t end }
+
+    -- one box: the first send is the last
+    local me = new(); me:startClipboardReceiver()
+    CLIP.session = { token = "tok1", expires = os.time() + 600 }
+    me:stopReceiverWhenIdle()
+    local html = post("tok1", "hello")
+    ck(html:find("Sent", 1, true) and CLIP.session == nil, "one box: sent, and the link is over")
+    ck(html:find("Type on your phone", 1, true) and not form_open(html), "...the phone's page says how to send more, with no form left on it")
+    run()
+    ck(typed[1] == "hello", "...the text reached the box")
+    ck(CLIP.server == nil and not listening(), "...and the receiver stopped with it")
+    me:startClipboardReceiver()
+    html = post("tok1", "again")
+    ck(html:find("scan its code again", 1, true) and typed[2] == nil, "the same link a second time: refused, nothing typed")
+    run(); me:stopClipboardReceiver()
+
+    -- a dialog with several boxes: two more minutes after each send
+    me:startClipboardReceiver()
+    CLIP.session = { token = "tok2", expires = os.time() + 600, several = true }
+    me:stopReceiverWhenIdle()
+    html = post("tok2", "name")
+    ck(CLIP.session and CLIP.session.expires <= os.time() + 120 and form_open(html),
+        "several boxes: the link stays for the next box, two minutes at most")
+    run()
+    ck(CLIP.server ~= nil and listening(), "...and the receiver stays up for it")
+    html = post("tok2", "password")
+    run()
+    ck(typed[#typed] == "password" and CLIP.session ~= nil, "...the second box is filled from the same page")
+    CLIP.session.expires = os.time() - 1
+    html = post("tok2", "late")
+    ck(html:find("scan its code again", 1, true) and typed[#typed] == "password", "...and after the two minutes it is refused")
+    QUEUE = {}; me:stopClipboardReceiver(); CLIP.session = nil
+end
 
 print(string.format("=== %d passed, %d failed", pass, fail))
 os.exit(fail == 0 and 0 or 1)

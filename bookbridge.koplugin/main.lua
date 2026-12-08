@@ -14736,9 +14736,22 @@ function Bookbridge:_onClipboardRequest(data, client)
     if text == "" then
         return page('<div class="msg bad">Nothing to send -- type something first.</div>', session.token)
     end
-    page(target and '<div class="msg ok">Sent. It\'s in the box on your reader.</div>'
-        or '<div class="msg ok">Sent -- but no box is open on the reader, so it\'s on its clipboard: hold a box there and choose Paste.</div>',
-        session.token)
+    -- The link has done its job once something arrived, and it used to stay
+    -- good for the rest of its ten minutes -- for anyone who saw the code or
+    -- the phone's history. Now it ends here. Only a dialog with several
+    -- boxes (a login: name, then password) keeps it, for two more minutes
+    -- after each send, so the next box doesn't need a second scan.
+    local again = session.several and session.token or nil
+    if again then
+        session.expires = math.min(session.expires, os.time() + 120)
+    else
+        CLIP.session = nil
+    end
+    local more = again and ' For the next box, tap it on the reader, then send again here (within two minutes).'
+        or ' To send something else, tap <b>Type on your phone</b> on the reader again.'
+    page(target and '<div class="msg ok">Sent. It\'s in the box on your reader.' .. more .. '</div>'
+        or '<div class="msg ok">Sent -- but no box is open on the reader, so it\'s on its clipboard: hold a box there and choose Paste.' .. more .. '</div>',
+        again)
     -- Into the open box; the clipboard only when there is none (typed keys
     -- and passwords don't linger on the clipboard).
     local Device = require("device")
@@ -14754,6 +14767,8 @@ function Bookbridge:_onClipboardRequest(data, client)
             UIManager:close(CLIP.qr)
         end
         CLIP.qr = nil
+        -- (the reply is out: the receiver stops now, or when the two minutes are up)
+        self:stopReceiverWhenIdle()
         local box = findFocusedInputText()
         local pasted = false
         if box then
@@ -14790,7 +14805,8 @@ function Bookbridge:typeOnPhone()
     if f then f:close() end
     if not bytes or #bytes < 8 then bytes = tostring(math.random()) .. tostring(os.time()) end
     local token = (bytes:gsub(".", function(c) return string.format("%02x", c:byte()) end)):sub(1, 16)
-    CLIP.session = { token = token, expires = os.time() + 600 }
+    local session = { token = token, expires = os.time() + 600 }
+    CLIP.session = session
     self:stopReceiverWhenIdle()
     local url = "http://" .. ip .. ":" .. CLIPBOARD_RECEIVER_PORT .. "/?t=" .. token
     -- say which box it fills (in a dialog with several, the focused one;
@@ -14805,6 +14821,7 @@ function Bookbridge:typeOnPhone()
             if w and w._input_widget == box then
                 if not where and type(w.title) == "string" and w.title ~= "" then where = w.title end
                 several = type(w.input_fields) == "table" and #w.input_fields > 1
+                session.several = several or nil
                 break
             end
         end
