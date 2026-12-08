@@ -13070,7 +13070,9 @@ end
 -- Reads the just-closed (or suspending) document's progress into the pending
 -- file. Guarded so it is a no-op unless progress sync is on, a token is set,
 -- and we are actually in the reader with a document.
-function Bookbridge:captureReadingProgress()
+-- on_sleep: the device is going to sleep with the book still open (see
+-- finished_by_percent below).
+function Bookbridge:captureReadingProgress(on_sleep)
     if not self.hardcover_progress_sync then debugLog("[hc] capture: progress sync off"); return end
     if not self.hardcover_token or self.hardcover_token == "" then debugLog("[hc] capture: no token"); return end
     local ui = self.ui
@@ -13118,7 +13120,12 @@ function Bookbridge:captureReadingProgress()
     -- again via Hardcover > Log a book if that ever comes up).
     local summary = ui.doc_settings:readSetting("summary") or {}
     local finished_by_status = (summary.status == "complete")
-    local finished_by_percent = (type(percent) == "number" and percent >= 0.99)
+    -- Asleep with the book open is not a close: at 99% the last pages may
+    -- still be unread (ten of them in a 1000-page book), and waking up to
+    -- the book marked Read and a review code over the page was wrong. So a
+    -- sleeping book counts as finished only on its last page; a real close
+    -- (or a Bookshelf park) keeps the 99% rule.
+    local finished_by_percent = (type(percent) == "number" and percent >= (on_sleep and 0.9995 or 0.99))
     -- Falls back to whatever doAnnasFetchIsbn captured at download time
     -- (see downloadFromAnnasArchive) when the file's own metadata carries
     -- no identifier at all -- common after DeDRM/format conversion, which
@@ -14948,7 +14955,7 @@ end
 
 function Bookbridge:onSuspend()
     self:stopClipboardReceiver()
-    self:captureReadingProgress()
+    self:captureReadingProgress(true)
     self:pushReadestPositionBeforeSleep()
     -- today's page turns out to your other devices while Wi-Fi is still up
     pcall(self.syncNow, self, "sleep")

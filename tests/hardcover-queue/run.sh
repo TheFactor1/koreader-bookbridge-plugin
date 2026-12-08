@@ -332,6 +332,26 @@ ui.view = nil; PENDING = {}
 Bookbridge.captureReadingProgress({ hardcover_progress_sync = true, hardcover_token = "t", ui = ui })
 ck(PENDING.cap1 and math.abs(PENDING.cap1.percent - 0.40) < 1e-9, "no footer value -> falls back to the raw ratio")
 
+-- asleep at 99% is still reading; a close at 99%, or asleep on the last page, is finished
+do
+    local at
+    ui.rolling = { getLastPercent = function() return at end }
+    local me = { hardcover_progress_sync = true, hardcover_token = "t", ui = ui }
+    at = 0.992; PENDING = {}; Bookbridge.captureReadingProgress(me, true)
+    ck(PENDING.cap1 and PENDING.cap1.finished == false and math.abs(PENDING.cap1.percent - 0.992) < 1e-9,
+        "asleep at 99%: the progress is recorded, the book is not marked finished")
+    at = 0.992; PENDING = {}; Bookbridge.captureReadingProgress(me)
+    ck(PENDING.cap1 and PENDING.cap1.finished == true, "closed at 99%: finished, as before")
+    at = 1.0; PENDING = {}; Bookbridge.captureReadingProgress(me, true)
+    ck(PENDING.cap1 and PENDING.cap1.finished == true, "asleep on the last page: finished")
+    ui.doc_settings = { readSetting = function(_s, k)
+        if k == "partial_md5_checksum" then return "cap1" end
+        if k == "summary" then return { status = "complete", modified = "2026-12-08" } end
+    end }
+    at = 0.50; PENDING = {}; Bookbridge.captureReadingProgress(me, true)
+    ck(PENDING.cap1 and PENDING.cap1.finished == true, "asleep with KOReader's own status Finished: finished at any page")
+end
+
 -- Bookshelf hot parking: the park is treated as the close, once
 do
     local closes, ticks = 0, {}
