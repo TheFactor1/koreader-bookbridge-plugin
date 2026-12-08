@@ -246,6 +246,18 @@ if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
 elif [ $rc -eq 3 ]; then echo "SKIPPED  cover-pages live (no local KOReader)"; skipped="${skipped:+$skipped, }cover-pages-live"
 else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
 
+section "Catalog paging (the library is read whole at any Calibre-Web page size)"
+out=$(bash tests/catalog-paging/run.sh 2>&1); rc=$?
+if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
+elif [ $rc -eq 3 ]; then echo "SKIPPED  catalog-paging (no local KOReader)"; skipped="${skipped:+$skipped, }catalog-paging"
+else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
+
+section "Addresses (typed without http://, or with a stray space)"
+out=$(bash tests/addresses/run.sh 2>&1); rc=$?
+if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks"
+elif [ $rc -eq 3 ]; then echo "SKIPPED  addresses (no local KOReader)"; skipped="${skipped:+$skipped, }addresses"
+else echo "$out" | grep -E '^FAIL|attempt to|rror'; echo "FAIL"; fail=1; fi
+
 section "Rename migration (a Bookbridge build inside the old shelfmark.koplugin folder moves itself)"
 out=$(bash tests/rename-migration/run.sh 2>&1); rc=$?
 if [ $rc -eq 0 ]; then echo "PASS  $(echo "$out" | grep -c '^PASS') checks -- copies itself, disables the old folder, offers a restart, then removes the old folder"

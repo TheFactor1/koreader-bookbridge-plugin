@@ -314,6 +314,18 @@ function Bookbridge:saveAllSettings(msg)
     end
 end
 
+-- A server address as typed: spaces a phone keyboard or a paste adds are
+-- dropped, so is a trailing slash, and "192.168.1.5:8084" gets the http://
+-- the request layer needs (without it every request failed with an error
+-- that named nothing). nil for an empty box.
+function Bookbridge.tidyAddress(text)
+    text = tostring(text or ""):gsub("%s+", "")
+    text = text:gsub("/*$", "")
+    if text == "" then return nil end
+    if not text:match("^%a[%w+.-]*://") then text = "http://" .. text end
+    return text
+end
+
 function Bookbridge:editServerSettings()
     self.settings_dialog = MultiInputDialog:new{
         title = _("Shelfmark server settings"),
@@ -345,7 +357,7 @@ function Bookbridge:editServerSettings()
                     text = _("Apply"),
                     callback = function()
                         local fields = self.settings_dialog:getFields()
-                        self.server_url = fields[1]:gsub("/*$", "")
+                        self.server_url = Bookbridge.tidyAddress(fields[1]) or ""
                         self.username = fields[2]
                         self.password = fields[3]
                         UIManager:close(self.settings_dialog)
@@ -383,7 +395,7 @@ function Bookbridge:editAdvancedConnectionSettings()
                     callback = function()
                         local fields = dialog:getFields()
                         self.socks5_proxy = fields[1] ~= "" and fields[1] or nil
-                        self.pairing_relay_url = fields[2] ~= "" and fields[2]:gsub("/*$", "") or nil
+                        self.pairing_relay_url = Bookbridge.tidyAddress(fields[2])
                         self._proxy_autoset_off = self.socks5_proxy == nil or nil
                         UIManager:close(dialog)
                         self:saveAllSettings(_("Saved."))
@@ -418,7 +430,7 @@ function Bookbridge:editCwaSettings()
                     text = _("Apply"),
                     callback = function()
                         local fields = self.cwa_settings_dialog:getFields()
-                        self.cwa_url = fields[1] ~= "" and fields[1]:gsub("/*$", "") or nil
+                        self.cwa_url = Bookbridge.tidyAddress(fields[1])
                         self.cwa_username = fields[2] ~= "" and fields[2] or nil
                         self.cwa_password = fields[3] ~= "" and fields[3] or nil
                         UIManager:close(self.cwa_settings_dialog)
@@ -494,7 +506,7 @@ function Bookbridge:editUpdateSettings()
                     text = _("Apply"),
                     callback = function()
                         local fields = self.update_settings_dialog:getFields()
-                        self.update_url = fields[1] ~= "" and fields[1]:gsub("/*$", "") or nil
+                        self.update_url = Bookbridge.tidyAddress(fields[1])
                         UIManager:close(self.update_settings_dialog)
                         self:saveAllSettings(_("Saved."))
                     end,
@@ -531,7 +543,7 @@ function Bookbridge:editAnnasSettings()
                         local fields = self.annas_settings_dialog:getFields()
                         self.annas_download_key = fields[1] ~= "" and fields[1]:gsub("%s", "") or nil
                         self.annas_tld = fields[2] ~= "" and fields[2]:lower():gsub("[%s%.]", "") or "gd"
-                        self.annas_url = fields[3] ~= "" and fields[3]:gsub("/*$", "") or nil
+                        self.annas_url = Bookbridge.tidyAddress(fields[3])
                         -- (a changed key or domain: start a fresh sign-in)
                         self.annas_session = nil
                         UIManager:close(self.annas_settings_dialog)
