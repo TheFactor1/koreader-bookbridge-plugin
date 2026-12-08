@@ -94,6 +94,30 @@ against a slow server).
   a row, with the reader frozen meanwhile. The page appears at once and its
   covers are painted in when they arrive.
 
+A third pass over what the reviewers had left. Tested: the queue and match
+file during a push, the catalog at other page sizes, typed addresses.
+Changed by reading the code: the updater's two items.
+
+- **Hardcover: a book closed while another is being sent keeps its
+  progress.** The queue and the list of matches were written back from
+  copies read before the request went out; a book closed in those seconds,
+  or a match picked under Review matches, was written over.
+- **Sync: the library is read whole whatever Calibre-Web's "books per
+  page" is.** The catalog was stepped through 60 books at a time, the
+  default; at 25 a page, 35 of every 60 books were skipped and treated as
+  not in the library.
+- **Settings: an address typed without `http://` works**, and stray spaces
+  from a phone keyboard or a paste are dropped (all five address boxes).
+- **Updater: an update that can't be put in place says so** instead of
+  reporting it installed, and the restart offer after a GitHub release names
+  the release (it said "vnil").
+
+Looked at and left alone, because they are not faults: a request that is
+still waiting for approval stays on the watch list (one short, silent check
+per wake); a source search inside the together-search runs its request
+directly, as intended; the series list is fetched at most once per sync and
+only when a book needs it.
+
 ## 2026-11-12 — v0.9.9
 
 - **The Reading Ledger is no longer offered.** Bookbridge stops listing it
